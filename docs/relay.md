@@ -4,6 +4,8 @@
 
 Hakudo forwards H.264 video from 1 FFmpeg publisher on `/live` to multiple viewers on the same machine. It binds to IPv4 loopback. It does not support audio, other paths, authentication, encryption, recording, or UDP.
 
+To relay two independent streams on one machine, start a separate process for each. For example, run `./server/hakudo --port 8554` and `./server/hakudo --port 8555` in separate terminals. Use `/live` on the matching port for each publisher and its viewers. Each process has its own connection limit and memory budget.
+
 ## Publishing and viewing
 
 | Stage | Publisher | Viewer |

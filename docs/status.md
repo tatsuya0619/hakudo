@@ -1,6 +1,6 @@
 # Project status
 
-**We are preparing to publish Hakudo under the MIT license.** The documentation, code comments, and reports are in English. The archived measurements and hashes still describe the builds and tools used for those runs. [Checks after the rename](release.md#checks-after-the-hakudo-rename) · [Pre-publication checklist](release.md#before-publishing-the-source) · [Distribution policy](decisions/0010-oss-distribution.md)
+**Hakudo is an experimental RTSP relay.** Build it from source to share one H.264 stream with multiple viewers on the same host. See the [verified source import](release.md#source-import), [current limits](relay.md), and [development priorities](roadmap.md#next-steps).
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [compares decoded video from two FFplay viewers](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
@@ -24,7 +24,7 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Before source publication, the owner must check the [copyright notice](../LICENSE), [sources of third-party data](../THIRD-PARTY-NOTICES.md), and [private reporting channel](../SECURITY.md). If the public project starts with a fresh history, approve creation of the destination and publication separately.
+1. Complete the [owner review for source publication](release.md#before-publishing-the-source). The initial import and CI checks are complete. Publishing the source and releasing a binary require separate approvals.
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 
