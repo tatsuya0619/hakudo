@@ -12,8 +12,9 @@ Use Hakudo for experiments on a trusted Mac or Linux machine that only you use. 
 
 Keep vulnerability details out of public issues and pull requests.
 
-1. If **Report a vulnerability** appears under **Security** on GitHub, [submit a private report](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability).
-2. Otherwise, use an existing private channel with a maintainer. If you have no such channel and issues are open, post only "How can I contact a maintainer privately?"
-3. Once you have a private channel, include the commit, operating system, CPU, impact, and minimal steps to reproduce the problem. Leave out credentials, personal information, and footage from real streams.
+1. Sign in to GitHub and [report a vulnerability privately](https://github.com/tatsuya0619/hakudo/security/advisories/new).
+2. Include the commit, operating system, CPU, impact, and minimal steps to reproduce the problem. Leave out credentials, personal information, and footage from real streams.
+
+If you cannot use the form, use an existing private channel with a maintainer. If you have no such channel and issues are open, post only "How can I contact a maintainer privately?"
 
 For other bugs, see the [contribution guide](CONTRIBUTING.md). To recover from a shutdown or disconnection, follow the [recovery guide](docs/recovery.md).

@@ -10,7 +10,7 @@ We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distr
 
 ## Next steps
 
-Our first priority is [source publication](release.md#before-publishing-the-source). The [current relay](relay.md) accepts one stream per process on the local machine. We plan to evaluate the following changes in order.
+We [published the source](release.md#source-publication) on 2027-01-02 JST. The [current relay](relay.md) accepts one stream per process on the local machine. We plan to evaluate the following changes in order.
 
 1. **Multiple streams.** Allow independent paths in one process. Verify that the other paths keep running when a viewer stalls or a publisher disconnects. Compare one stream with 1,000 viewers against 100 streams with 10 viewers each. The second case needs 1,100 TCP connections including publishers. Use the same [connection and memory limits](development.md#set-connection-and-memory-limits) for both runs. Set `--max-connections` above the default of 1,024 to fit all 1,100 connections.
 2. **LAN access and authentication.** Define who may publish and watch each path. Review access controls and transport security before accepting connections from other machines. Keep loopback as the default.
