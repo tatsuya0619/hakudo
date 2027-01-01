@@ -20,11 +20,30 @@ The [receive path](../server/framing.blood) separates RTSP headers, the body of 
 
 The relay returns `400` for malformed requests, `415` for unsupported SDP, `454` for a Session mismatch, and `455` for an invalid state. It returns `461` for unsupported transport, `501` for an unsupported method, and `505` for a version mismatch. It echoes CSeq if it can parse a unique value, then closes the connection after an error response. Unnegotiated channels, oversized blocks, and invalid RTP or RTCP also close the affected connection.
 
+## Input diagnostics
+
+If FFmpeg reports 415 during `ANNOUNCE`, look for `event=closed` and `status=415` in the [server log](../server/events.blood). Read the `reason` field. The `port` on this line belongs to the client. An unsupported offer receives an empty response body. The rejected connection does not reserve the path or interrupt an existing publication.
+
+| Reason | What to check |
+| --- | --- |
+| `unsupported_audio` | The publisher announced audio, alone or alongside video. Use `-an` on the publisher. |
+| `unsupported_codec` | The video encoding is outside the H.264 subset, for example H.265. Use `-c:v libx264`. |
+| `unsupported_tracks` | Send one video track. With an input file, select the first video with `-map 0:v:0 -an`. |
+| `unsupported_payload_type` | Choose one dynamic RTP payload type from 96 through 127. |
+| `invalid_sdp` | Check the [supported SDP](#why-the-relay-waits-for-a-complete-frame), including matching numbers, clock rate, parameter sets and control URL. |
+| `unsupported_content_type` | Set `Content-Type` to `application/sdp`. |
+
+The following publisher errors after `RECORD` close the publication and its viewers. Correct the input before publishing again. An invalid RTCP block from a viewer closes only that viewer. For ordinary fragment loss the relay [waits for another IDR](#why-the-relay-waits-for-a-complete-frame).
+
+- `payload_type_mismatch` means the RTP payload type differs from the one in ANNOUNCE. The marker bit is separate.
+- `rtp_too_large` or `rtcp_too_large` means the declared packet exceeds its [input limit](#connection-lifetime-and-budgets). Check `--rtp-bytes` or `--rtcp-bytes`. To reduce the RTP size on FFmpeg, try `-pkt_size 1200`. A zero-length block still reports `block_length`.
+- `frame_bytes` means a complete picture would exceed the frame budget, even if each packet fits. Reducing packet size alone adds headers. Check the encoder's peak frame size and the queue budget.
+
 ## Why the relay waits for a complete frame
 
-The [SDP parser](../server/sdp.blood) follows the [FFmpeg example](research/rtsp.md). It requires 1 video track, payload type 96, a 90 kHz clock, `packetization-mode=1`, and fixed SPS and PPS values. It checks Base64, NAL types, matching IDs, minimum field lengths, and the profile if given. We also consulted [FFmpeg's SPS and PPS syntax](https://github.com/FFmpeg/FFmpeg/blob/master/libavcodec/cbs_h264_syntax_template.c). The relay does not decode the video to validate the full bitstream. Disable B-frames at the sender and send frames in timestamp order.
+The [SDP parser](../server/sdp.blood) follows the [FFmpeg example](research/rtsp.md). It requires one H.264 video track, a 90 kHz clock, `packetization-mode=1`, and fixed SPS and PPS values. It checks Base64, NAL types, matching IDs, minimum field lengths, and the profile if given. We also consulted [FFmpeg's SPS and PPS syntax](https://github.com/FFmpeg/FFmpeg/blob/master/libavcodec/cbs_h264_syntax_template.c). The relay does not decode the video to validate the full bitstream. Use one [dynamic payload type](decisions/0015-h264-compatibility.md) from 96 to 127, written in decimal without leading zeros. The `m=video`, `a=rtpmap` and `a=fmtp` lines must agree. DESCRIBE preserves this number. The encoding and format parameter names are case-insensitive.
 
-1. The [RTP parser](../server/rtp.blood) reads the sequence number, timestamp, SSRC, marker, and payload. The [H.264 parser](../server/h264.blood) checks single NAL units, STAP-A packets, and FU-A fragments. Sequence numbers and timestamps can wrap. The relay counts and discards duplicate and late packets.
+1. The [RTP parser](../server/rtp.blood) reads the sequence number, timestamp, SSRC, marker, and payload. The [H.264 parser](../server/h264.blood) checks single NAL units, STAP-A packets, and FU-A fragments. Sequence numbers and timestamps can wrap. The relay uses sequence numbers to count and discard duplicate and late packets. With B-frames, a later packet can have an earlier presentation timestamp. The relay forwards pictures in decoding order and keeps their timestamps.
 2. The [stream state](../server/stream.blood) holds packets with the same timestamp until the marker arrives. If a fragment is missing, viewers never receive just the beginning of the frame. A new viewer cannot join a frame in progress. After loss or fragment damage, the relay waits for the next complete IDR frame. A change in SPS or PPS ends the stream. So does loss that prevents the relay from verifying a fragmented SPS or PPS against the current settings.
 3. The [send queue](../server/queue.blood) shares each packet body as `Shared<Bytes>`. The relay writes the SSRC chosen for this stream generation into the body once, leaving all other RTP bytes intact. It adds a `$` header per connection and advances by the number of bytes written. RTSP responses and RTCP follow the same ordering. A partial write must finish before another message can start.
 
@@ -32,7 +51,7 @@ When the queue is empty, the relay can batch a frame of 2 to 64 packets up to 64
 
 When a publisher spreads packets across a frame, the first RTP packet waits for the last. The [packet timing tests](benchmarks/phase-4-pacing.md) measured time to first packet and time to complete frame separately at the viewer.
 
-The relay terminates [RTCP](../server/rtcp.blood) on each connection. By default, every 10 seconds it waits for the send queue to empty and sends a sender report (SR) to the viewer. If the publisher has sent an SR, the relay sends it a receiver report (RR). Both include SDES. Packet and octet counts cover data already sent. The relay keeps each viewer's reports private to that connection.
+The relay terminates [RTCP](../server/rtcp.blood) on each connection. By default, every 10 seconds it waits for the send queue to empty and sends a sender report (SR) to the viewer. If the publisher has sent an SR, the relay sends it a receiver report (RR). Both include SDES. Packet and octet counts cover data already sent. The SR clock advances at 90 kHz from the timestamp and completion time of the first RTP packet sent to that viewer. It does not follow later presentation time jumps or correct for source clock drift. The relay keeps each viewer's reports private to that connection.
 
 ## Connection lifetime and budgets
 
@@ -44,7 +63,7 @@ A pass allows up to 16 accepts, 16 receive operations per connection, and 64 sen
 
 | Resource | Defaults and behavior at the limit |
 | --- | --- |
-| Input | Headers up to 16 KiB, SDP 64 KiB, RTP 1,452 B, and RTCP 4 KiB. Every frame, including a non-IDR frame, has a limit of 128 KiB including interleaved headers. |
+| Input | Headers up to 16 KiB, SDP 64 KiB, RTP 1,472 B, and RTCP 4 KiB. Packet limits exclude the 4-byte interleaved header. Every frame, including a non-IDR frame, has a limit of 128 KiB including interleaved headers. |
 | Time | 5 seconds for partial input, 10 seconds of publisher inactivity, and 60 seconds for a viewer session. The IDR wait lasts 3 seconds from the first input after `PLAY`. |
 | Send queue | 128 items, 128 KiB, and 250 ms. A partially sent block counts at its full size. By default, the relay closes any connection that cannot stay within all limits. |
 | Stream | 32 MiB for per-connection send slots and shared bodies. Admission keeps enough space for the largest frame seen so far. If input needs more space, the relay first releases viewers holding old RTP, then connections still in setup, retrying allocation. If that fails, the stream ends. |
@@ -74,5 +93,5 @@ The relay writes one [event](../server/events.blood) per line to stdout. The `to
 
 - In `closed`, check `reason` and `status` for the close reason and last RTSP response. The fields `peak_n`, `peak_bytes`, and `peak_ns` record the highest item count, byte count, and age of the oldest queued item. The `pending` field counts unsent items at close. The `tx` field counts bytes passed to the OS. Check the receiver for bytes actually delivered.
 - The `skipped` count includes frames omitted for a slow viewer and non-IDR frames skipped during recovery. The `resumes` count records complete recovery IDR frames handed to the OS. [Recovery tests](benchmarks/phase-4.md#video-recovery) check actual decoding separately.
-- In `source_end`, `missing` counts missing sequence numbers, `duplicate` counts duplicates, `late` counts late arrivals, `damaged` counts packets classified as damaged, and `incomplete` counts unfinished frames discarded while buffered. Late arrivals do not reduce `missing`.
+- In `source_end`, `missing` counts missing sequence numbers, `duplicate` counts duplicates, `late` counts packets behind the highest sequence number, `damaged` counts packets classified as damaged, and `incomplete` counts unfinished frames discarded while buffered. Late arrivals do not reduce `missing`.
 - In `idle`, connections, references, bodies, and queued items drop to 0. The `bytes` and `stream` values return to their startup reservations. On SIGINT or SIGTERM the relay stops accepting connections and tries to finish writes for up to 250 ms. At `stopped` it releases fixed reservations as well. If `log_drops` is nonzero, the log cannot verify every event.

@@ -8,6 +8,8 @@ First check whether other viewers on the same machine have also lost video. Each
 
 | Symptom | What to check | How to recover |
 | --- | --- | --- |
+| The publisher gets 415 | Check the [input diagnostics](relay.md#input-diagnostics) in `closed`. | For `unsupported_audio`, remove audio with `-an`. For `unsupported_codec`, publish H.264. Retry on a new connection. |
+| The publisher disconnects while sending | Check for `rtp_too_large`, `frame_bytes` or `payload_type_mismatch`. | Check the packet limit, peak frame size and agreement between SDP and RTP. Restart the publisher and reconnect viewers. |
 | Only 1 viewer stopped | Look for `reason=queue_timeout`, `queue_packets`, `queue_bytes`, or `read_error` in `closed`. | Restore the client's ability to read and restart that viewer. Leave the publisher and other viewers running. If the connection keeps dropping, increase the retry interval and review the client's processing speed and the stream bit rate. |
 | A client cannot join | Check `refused` for `connection_limit` or `memory_limit`. | Close unused connections and retry. Check connection slots, available file descriptors (FDs), and both the stream and total budgets. Restart the server to change limits. |
 | A viewer gets 404 or 454 at startup | Did the publisher complete `RECORD`? Is the viewer reusing a previous Session? | If the stream is active, open a new TCP connection. Repeat DESCRIBE, SETUP, and PLAY in order and wait for the first complete IDR frame. If the stream has ended, restart the publisher first. |
@@ -24,7 +26,7 @@ ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/live
 
 1. Stop the publisher if it is still running. Press Ctrl+C in the terminal running the test instance of Hakudo. In `stopped`, check that `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream` are all 0. Forced termination leaves no such log entry.
 2. Start the same executable with the original arguments. For the defaults, run `./server/hakudo` from the repository root. Wait for `ready` before publishing. To switch ports, pass `--port 0` to select a free port and update both the publishing and viewing URLs.
-3. Publish the [H.264 sample](development.md#publish-and-watch-a-stream) and bring viewers back 1 at a time. Start with a new Session and playback position. If playback fails, compare the input with the sample. It uses `-pkt_size 1200`, no audio, and an IDR frame every 2 seconds.
+3. Publish the [H.264 sample](development.md#publish-and-watch-a-stream) and bring viewers back 1 at a time. Start with a new Session and playback position. If playback fails, compare the input with the sample. It uses FFmpeg's default packet size, no audio and an IDR frame every 2 seconds.
 4. After closing every connection, check `idle`. Connection, reference, payload, and queue counts should be 0. The `bytes` and `stream` values should match `ready`. Process RSS may differ. If `log_drops` is nonzero, the log alone cannot account for all events.
 
 ## Limits and recovery tests

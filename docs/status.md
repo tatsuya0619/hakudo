@@ -4,6 +4,14 @@
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [compares decoded video from two FFplay viewers](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
+## Phase 6
+
+[H.264 compatibility and diagnostics](phases/06-h264-compatibility.md) are ready for review. On the Mac mini, both midstream FFplay viewers matched all 180 reference frames with and without the B-frame and packet size overrides. See the [input and load checks](benchmarks/phase-6.md) and [decision record](decisions/0015-h264-compatibility.md).
+
+At [1,000 viewers](benchmarks/phase-6.md#previous-build-and-phase-6-at-1000-viewers), both builds delivered every expected RTP packet in all 20 trials on the original input. Changes in median CPU usage and p99 latency went in opposite directions between the two series.
+
+The [publishing example](../README.md#2-publish-with-ffmpeg) now leaves both settings to FFmpeg. Keep `-an`. Hakudo still rejects the entire publication if it includes audio. Check the [close reason](relay.md#input-diagnostics) for unsupported codecs, inconsistent SDP or packets that exceed a limit.
+
 ## What we have verified
 
 On Ubuntu, we test TCP connections and decoding with both the default glibc build and the [static musl build](development.md#build-a-static-linux-executable). Linux distribution remains undecided. The `--resync 1` option and process performance measurements still require macOS. The Mac performance and endurance results below apply only to the tested Mac setups.
@@ -24,7 +32,7 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Decide how to support [multiple streams in one process](roadmap.md#next-steps). A stalled viewer or a disconnected publisher on one path should leave other paths running.
+1. Review Phase 6 before starting [Phase 7, multiple streams in one process](roadmap.md#next-steps). Separate path ownership and budgets from individual media tracks. Review isolation between paths before adding LAN access in Phase 8. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 

@@ -56,10 +56,12 @@ In the second terminal, send 75 seconds of test video to `/live`.
 ```sh
 ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=30 \
   -frames:v 2250 -an -c:v libx264 -threads 1 -preset veryfast \
-  -b:v 2M -maxrate 2M -bufsize 2M -g 60 -bf 0 -sc_threshold 0 \
+  -b:v 2M -maxrate 2M -bufsize 2M -g 60 -sc_threshold 0 \
   -x264-params slices=1:open-gop=0 \
-  -f rtsp -rtsp_transport tcp -pkt_size 1200 rtsp://127.0.0.1:8554/live
+  -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/live
 ```
+
+Keep `-an` for video-only publishing. Hakudo rejects an audio track with RTSP 415. At 30 fps, `-g 60` gives new viewers a keyframe about every 2 seconds. This example uses the [tested FFmpeg defaults](docs/benchmarks/phase-6.md) for B-frames and packet size.
 
 ### 3. Watch with FFplay
 

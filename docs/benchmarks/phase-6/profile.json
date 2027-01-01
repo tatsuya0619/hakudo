@@ -1,0 +1,18 @@
+{
+  "binary_sha256": "a3121b43ed97a2e71bbaa07afd1bdb741e0e82e94fd3714433116524669d80bf",
+  "server": "cut",
+  "elapsed_ms": 19999.972875,
+  "received": 4528000,
+  "user_ms": 404.6662083333333,
+  "system_ms": 2838.95975,
+  "unix_syscalls": 615894,
+  "context_switches": 3439,
+  "kernel_leaf_samples": {
+    "kevent64": 3740,
+    "writev": 700,
+    "mach_absolute_time": 6
+  },
+  "writable_resident": "11.2M",
+  "malloc_resident": "10.6M",
+  "malloc_allocated": "10.0M"
+}

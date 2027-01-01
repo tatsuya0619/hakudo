@@ -1,5 +1,7 @@
 # Conditions for relaying RTSP and H.264
 
+These observations describe the Phase 1 probe. For the current relay, see the [Phase 6 checks](../benchmarks/phase-6.md) and [ADR 0015](../decisions/0015-h264-compatibility.md) on B-frames, FFmpeg's default packet size and dynamic payload types.
+
 The [Phase 1](../phases/01-research.md) research identified a candidate for comparison. Use **RTSP 1.0, RTP/RTCP over TCP, and one H.264 video track**. Publish with FFmpeg and send the video to multiple FFplay instances without re-encoding. RTSP 2.0 superseded 1.0 but removed `ANNOUNCE` and `RECORD`, which this publishing flow uses. Based on [RFC 7826 Appendix I.1](https://datatracker.ietf.org/doc/html/rfc7826#appendix-I.1), we propose a subset of 1.0. Decide on the MVP scope and acceptance thresholds at the end of [Phase 2](../phases/02-benchmark.md).
 
 ## Observations on the test machine

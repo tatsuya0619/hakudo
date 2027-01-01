@@ -2,6 +2,8 @@
 
 **Accepted on 2026-12-30 JST** · [Phase 2 results](../benchmarks/phase-2.md) · [Performance targets](0007-performance-targets.md)
 
+[ADR 0015](0015-h264-compatibility.md) revisits the RTP limit, B-frames and dynamic payload types for Phase 6. The original comparison below still uses 1,200-byte packets, payload type 96 and no B-frames.
+
 ## Context
 
 The [Phase 1 prototype](../research/index.md) showed that Blood could keep writing to other viewers when some connections stalled. Next, we need to verify playback with real clients and manage pending writes and connection lifetimes when clients slow down or errors occur. Phase 3 evaluates functionality and whether we can reproduce the comparison. Phase 4 evaluates performance against MediaMTX.
