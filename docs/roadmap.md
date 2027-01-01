@@ -6,9 +6,20 @@ Each phase links to its plan. After approving the [initial design](research/inde
 
 We [removed the fixed connection limit](decisions/0009-connection-limits.md) and verified that connection count and memory budget can each limit admission independently. The [Phase 5 stability tests](benchmarks/phase-5.md) met the [criteria](decisions/0008-phase-5-scope.md) for 2 hours of continuous streaming, viewer turnover, slow readers, and stalled readers.
 
-We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distribution.md) and [renamed the project Hakudo](decisions/0011-hakudo.md). [Nix and CI](decisions/0012-nix-ci.md) cover [builds and decoded video checks on Mac and Linux](decisions/0013-linux-playback.md). Ubuntu also tests the [static build](decisions/0014-linux-static.md). Before publishing, [check a source snapshot without the development history and run CI in the destination repository](release.md#before-publishing-the-source). Distribution of v0.1.0 remains on hold.
+We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distribution.md) and [renamed the project Hakudo](decisions/0011-hakudo.md). [Nix and CI](decisions/0012-nix-ci.md) cover [builds and decoded video checks on Mac and Linux](decisions/0013-linux-playback.md). Ubuntu also tests the [static build](decisions/0014-linux-static.md). We [verified the source import](release.md#source-import) in a fresh repository.
 
-At each phase review, discuss results and unresolved questions. Agree on the next scope with the user before proceeding.
+## Next steps
+
+Our first priority is [source publication](release.md#before-publishing-the-source). The [current relay](relay.md) accepts one stream per process on the local machine. We plan to evaluate the following changes in order.
+
+1. **Multiple streams.** Allow independent paths in one process. Verify that the other paths keep running when a viewer stalls or a publisher disconnects. Compare one stream with 1,000 viewers against 100 streams with 10 viewers each. The second case needs 1,100 TCP connections including publishers. Use the same [connection and memory limits](development.md#set-connection-and-memory-limits) for both runs. Set `--max-connections` above the default of 1,024 to fit all 1,100 connections.
+2. **LAN access and authentication.** Define who may publish and watch each path. Review access controls and transport security before accepting connections from other machines. Keep loopback as the default.
+3. **Audio.** Test audio and video together, including synchronization when viewers join or reconnect.
+4. **Binary distribution.** Reassess practical use, target platforms, and the [release criteria](release.md#decisions-before-distribution). The owner decides separately whether to distribute v0.1.0.
+
+## Phase history
+
+The phase plans explain the work and the decisions behind the current scope.
 
 | Phase | Main work | Decision at the end |
 | --- | --- | --- |

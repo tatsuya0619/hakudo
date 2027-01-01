@@ -1,6 +1,6 @@
 # Hakudo
 
-Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). It forwards one live H.264 stream to multiple viewers over TCP without re-encoding. The project explores how to keep memory use and tail latency low as more viewers join.
+Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). Each process accepts one live H.264 stream on `/live` and forwards it to multiple viewers over TCP without re-encoding. We measure how memory use and tail latency change as viewers join.
 
 **Use test video on a trusted, single-user machine.** Hakudo listens only on `127.0.0.1` and has no authentication or encryption. Other processes on the same host can publish and watch. Audio, recording, UDP, and LAN streaming are outside the [supported scope](docs/relay.md). Read the [security policy](SECURITY.md) before you start.
 
@@ -12,7 +12,14 @@ The [headless playback test](docs/development.md#verify-playback-without-a-displ
 
 Install [Nix](https://nix.dev/install-nix) with flakes enabled and the [build tools for your platform](docs/development.md#set-up-the-development-environment-with-nix). Use Xcode Command Line Tools on macOS. On Ubuntu, install `build-essential`, `clang`, and `binutils`.
 
-Open the [development shell](docs/development.md#set-up-the-development-environment-with-nix) from the repository root. It provides [Blood 0.0.26](docs/development.md#install-blood-manually), Go, Python, FFmpeg with `libx264`, and FFplay.
+If you don't have a local copy yet, clone the repository.
+
+```sh
+git clone https://github.com/tatsuya0619/hakudo.git
+cd hakudo
+```
+
+From the repository root, open the [development shell](docs/development.md#set-up-the-development-environment-with-nix). It provides [Blood 0.0.26](docs/development.md#install-blood-manually), Go, Python, FFmpeg with `libx264`, and FFplay.
 
 ```sh
 nix develop --no-update-lock-file
@@ -68,7 +75,7 @@ If you see no video, check the [publishing and playback steps](docs/development.
 
 ## What we tested
 
-We track [checks under the Hakudo name](docs/release.md#checks-after-the-hakudo-rename) separately from the following tests, which predate the rename.
+The [source import checks](docs/release.md#source-import) cover builds and playback on macOS and Linux. The results below predate the [rename to Hakudo](docs/decisions/0011-hakudo.md#historical-test-records).
 
 - In the [Mac mini endurance test](docs/benchmarks/phase-5.md), 1,000 viewers reading at the normal rate on the same host received every RTP packet for 2 hours. By default, Hakudo disconnects slow viewers that reach the send queue limit. Those viewers must reconnect.
 - The [short MacBook Air test](docs/benchmarks/phase-5-macbook.md) covered a source build, running the executable on its own, decoding with two FFplay viewers, and streaming to 100 viewers. We ran the [main comparison with MediaMTX](docs/benchmarks/phase-5-comparison.md) on the Mac mini.

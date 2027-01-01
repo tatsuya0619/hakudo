@@ -2,23 +2,29 @@
 
 [Try the source build](../README.md) · [License and distribution policy](decisions/0010-oss-distribution.md) · [Stability tests](benchmarks/phase-5-method.md) · [Recovery](recovery.md)
 
-**We are preparing to publish the source. Distribution of v0.1.0 remains on hold.** Hakudo uses the [MIT license](../LICENSE). The Mac server should continue to run with just one executable, `hakudo`. Publishing the source and distributing executables require separate decisions.
+**Hakudo uses the [MIT license](../LICENSE).** Build it from source. We have not released prebuilt binaries. The [distribution policy](decisions/0010-oss-distribution.md) calls for one executable on macOS. The owner decides separately whether to publish the source and whether to distribute v0.1.0.
 
-[Source builds and playback tests](development.md#required-pr-and-ci-checks) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. Use a trusted, single-user machine. The server does not support LAN access, audio, recording, multiple streams, authentication, or encryption.
+[Source builds and playback tests](development.md#required-pr-and-ci-checks) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. Use a trusted, single-user machine. Each process relays one stream. The server does not support LAN access, audio, recording, authentication, or encryption.
+
+## Source import
+
+On 2027-01-02 JST, we created [the first Hakudo commit](https://github.com/tatsuya0619/hakudo/commit/65aa5061897246f28a21dec8995b74b1bb14917f) from a reviewed snapshot. All 263 files matched the source revision in name, content, and executable permissions. We kept the licenses and benchmark data. The [original development history](decisions/0011-hakudo.md#proposed-publication-process) stays private.
+
+- [CI for the initial commit](https://github.com/tatsuya0619/hakudo/actions/runs/53165220301) passed on macOS 26 arm64 and Ubuntu 24.04 on x86_64 and arm64. Both Linux jobs also tested the static musl build. For each build, both FFplay viewers matched a direct decode of all 180 test frames on that runner.
+- On an Apple Silicon Mac mini, we cloned the new repository and ran the [required checks](development.md#required-pr-and-ci-checks). We verified the [one-terminal example](../README.md#try-it-in-one-terminal) and ran the [75-second example](../README.md#watch-a-test-stream) with two headless viewers. The relay processed 2,250 frames and returned to idle with no connections.
+- The [standalone test](#run-the-relay-locally) started the executable on its own, verified forwarding, and removed it. The executable matched the [post-rename SHA-256](#checks-after-the-hakudo-rename). The import checks did not repeat the [endurance tests](benchmarks/phase-5.md).
 
 ## Before publishing the source
 
-Under the [proposed destination for Hakudo](decisions/0011-hakudo.md#proposed-publication-process), the development repository stays private. Merging a preparation PR gives no authorization to create a repository or make one public.
+The initial checks apply to the first commit. For the exact revision that will become public, complete the following review.
 
-- [ ] Have the owner review the [copyright notice](../LICENSE), the rights to each contribution, and [third-party data and sources](../THIRD-PARTY-NOTICES.md). Exclude anything with unresolved terms.
-- [ ] Once approved, extract only the reviewed files from the chosen merged commit. Use them for the first commit in a new private repository. Leave behind `.git`, old branches and tags, issues, PRs, raw test logs, and build output. Retain licenses, attribution, and the records needed to recompute results.
-- [ ] Compare the file lists, contents, and executable bits of the source and destination commits. Check author and committer names, email addresses, and messages in the new history. Check files for credentials and local paths.
-- [ ] Before the first push, check which [CI](../.github/workflows/ci.yml) jobs can run in the destination and review the GitHub Actions allowance. After pushing to `main`, verify that all 3 environments passed playback checks for the chosen commit.
-- [ ] Clone the new repository into a separate directory. Repeat the publishing and viewing steps in the [README](../README.md), run the [required checks](development.md#required-pr-and-ci-checks), and check documentation links.
-- [ ] Decide how to receive [private vulnerability reports](../SECURITY.md). Review permissions, connected apps, Pages, Actions, and settings to enable after publication.
-- [ ] Obtain the owner's approval to publish the specified repository at the specified commit.
+- [ ] Have the owner confirm the [copyright notice](../LICENSE), the rights to each contribution, and [third-party data and sources](../THIRD-PARTY-NOTICES.md). Exclude anything with unresolved terms.
+- [ ] Review changes since the import. Verify the author and committer identities, file contents, and permissions. Check the [CI results](https://github.com/tatsuya0619/hakudo/actions/workflows/ci.yml), documentation links, and playback on the selected revision.
+- [ ] Review access, installed apps, Pages, and Actions. Check commits, branches, PRs, issues, and workflow logs for personal information and secrets. [Changing visibility](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) exposes the Actions history and logs.
+- [ ] Agree on a [private reporting channel](../SECURITY.md) and who will monitor it.
+- [ ] Obtain the owner's approval to publish `tatsuya0619/hakudo` at the selected commit. Merging a PR does not grant that approval.
 
-[Effects of changing GitHub repository visibility](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) · [Commit email addresses on GitHub](https://docs.github.com/en/account-and-profile/reference/email-addresses-reference)
+After publication, enable [private vulnerability reporting on GitHub](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository). Check that the reporting form and the instructions in `SECURITY.md` agree.
 
 ## Checks after the Hakudo rename
 
