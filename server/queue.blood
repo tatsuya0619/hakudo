@@ -1,0 +1,206 @@
+namespace hakudo
+
+priv const TURN_BYTES: u64 = 65536
+priv const TURN_PACKETS: u64 = 64
+
+@derive(Copy)
+priv enum Kind { Response, Rtp, Rtcp }
+
+priv linear struct Packet {
+    body: Shared<std.bytes.Bytes>,
+    wire: u64,
+    kind: Kind,
+    pts: u32 = 0,
+    octets: u16 = 0,
+    marker: bool = false,
+}
+
+priv fn make_packet(mut b: Budget, l: Limits, data: [u8], kind: Kind,
+    ssrc: u32, pts: u32, octets: u16) -> Option<Packet> {
+    let cost = packet_cost(data.len)
+    if !reserve(mut b, l, cost, kind is .Rtp) { return .None }
+    let copy = std.bytes.Bytes.with_capacity(data.len)
+    if copy.cap() != data.len {
+        refund(mut b, cost, kind is .Rtp)
+        return .None
+    }
+    copy.push_bytes(data)
+    if kind is .Rtp { rtp_set_ssrc(mut copy, ssrc) }
+    let n = if kind is .Response { data.len } else { data.len + 4 }
+    b.refs += 1
+    b.bodies += 1
+    let marker = kind is .Rtp && (data[1] & 128) != 0
+    .Some(Packet { body: Shared.new(move copy), wire: n, kind, pts, octets, marker })
+}
+
+priv fn retain_packet(mut b: Budget, p: Packet) -> Packet {
+    b.refs += 1
+    Packet { body: p.body.share(), wire: p.wire, kind: p.kind, pts: p.pts, octets: p.octets, marker: p.marker }
+}
+
+priv fn release_packet(mut b: Budget, move p: Packet) {
+    let Packet { body, kind, .. } = move p
+    b.refs -= 1
+    if body.strong_count() == 1 {
+        refund(mut b, packet_cost(body.with { data => data.cap() }), kind is .Rtp)
+        b.bodies -= 1
+    }
+    Shared.release(move body)
+}
+
+priv linear struct Pending {
+    packet: Packet,
+    since: u64,
+    channel: u8,
+}
+
+priv linear struct Queue {
+    slots: Vec<Option<Pending>>,
+    head: u64 = 0,
+    count: u64 = 0,
+    bytes: u64 = 0,
+    offset: u64 = 0,
+    peak_count: u64 = 0,
+    peak_bytes: u64 = 0,
+    peak_age: u64 = 0,
+    sent: u64 = 0,
+    rtp: u64 = 0,
+    rtcp: u64 = 0,
+    octets: u64 = 0,
+    pts: u32 = 0,
+    last_rtp: u64 = 0,
+    credit_until: u64 = 0,
+    skipped: u64 = 0,
+    resumes: u64 = 0,
+    in_frame: bool = false,
+    resume_at: u64 = 0,
+    probe_at: u64 = 0,
+}
+
+priv fn queue_cost(l: Limits) -> u64 {
+    l.queue_slots * std.mem.size_of<Option<Pending>>()
+}
+
+priv fn new_queue(l: Limits) -> Queue {
+    let slots = Vec.with_capacity<Option<Pending>>(l.packets)
+    for _i in 0u64..l.packets { slots.push(.None) }
+    Queue { slots: move slots }
+}
+
+priv fn oldest(q: Queue) -> u64 {
+    if q.slots[q.head] is .Some(p) { return p.since }
+    std.u64.MAX
+}
+
+priv fn oldest_rtp(q: Queue) -> u64 {
+    for n in 0u64..q.count {
+        if q.slots[(q.head + n) % q.slots.len()] is .Some(item) && item.packet.kind is .Rtp {
+            return item.since
+        }
+    }
+    std.u64.MAX
+}
+
+priv fn queue_limit(q: Queue, l: Limits, bytes: u64, now: u64) -> str {
+    if q.count != 0 && now >= oldest(q) + l.queue_ns { return "queue_timeout" }
+    if q.count == l.packets { return "queue_packets" }
+    if bytes > l.queue_bytes - q.bytes { return "queue_bytes" }
+    ""
+}
+
+priv fn release_entry(mut b: Budget, move item: Pending) {
+    let Pending { packet, .. } = move item
+    release_packet(mut b, move packet)
+}
+
+priv fn enqueue(mut q: Queue, mut b: Budget, move packet: Packet, channel: u8, now: u64) {
+    let index = (q.head + q.count) % q.slots.len()
+    q.count += 1
+    q.bytes += packet.wire
+    q.peak_count = std.num.max(q.peak_count, q.count)
+    q.peak_bytes = std.num.max(q.peak_bytes, q.bytes)
+    let item = Pending { packet: move packet, since: now, channel }
+    let old = std.mem.replace(mut q.slots[index], .Some(move item))
+    if move old is .Some(p) { release_entry(mut b, move p); assert false }
+    b.queued += 1
+}
+
+priv fn pop_queue(mut q: Queue, mut b: Budget, now: u64) {
+    let item = std.mem.take(mut q.slots[q.head])
+    let .Some(p) = move item else { assert false; return }
+    q.peak_age = std.num.max(q.peak_age, now - p.since)
+    q.head = (q.head + 1) % q.slots.len()
+    q.count -= 1
+    q.bytes -= p.packet.wire
+    q.offset = 0
+    b.queued -= 1
+    release_entry(mut b, move p)
+}
+
+priv fn close_queue(move q: Queue, mut b: Budget, now: u64) {
+    while q.count > 0 { pop_queue(mut q, mut b, now) }
+    let Queue { slots, .. } = move q
+    Vec.drain_with(move slots) { move opt =>
+        if move opt is .Some(p) { release_entry(mut b, move p); assert false }
+    }
+}
+
+priv fn advance(mut q: Queue, mut b: Budget, bytes: u64, now: u64) {
+    q.sent += bytes
+    let end = q.offset + bytes
+    while end > 0 {
+        let .Some(p) = q.slots[q.head] else { assert false; return }
+        if end < p.packet.wire { q.offset = end; return }
+        end -= p.packet.wire
+        if p.packet.kind is .Rtp {
+            q.in_frame = !p.packet.marker
+            if p.packet.marker && q.resume_at != 0 {
+                q.resumes += 1
+                q.resume_at = 0
+            }
+            q.rtp += 1
+            q.pts = p.packet.pts
+            q.last_rtp = now
+            q.octets += p.packet.octets.to_u64()
+        }
+        if p.packet.kind is .Rtcp { q.rtcp += 1 }
+        pop_queue(mut q, mut b, now)
+    }
+}
+
+priv fn transmit(fd: std.os.Fd, p: Pending, offset: u64) -> Result<u64, std.sys.IoError>
+    needs { std.sys.Net } {
+    p.packet.body.with { bytes =>
+        if p.packet.kind is .Response {
+            try std.sys.Net.send_from(fd, bytes, offset)
+        } else if offset >= 4 {
+            try std.sys.Net.send_from(fd, bytes, offset - 4)
+        } else {
+            let header = [36u8, p.channel, (bytes.len() >> 8).to_u8(), bytes.len().to_u8()]
+            try std.sys.Net.send_vectored2(fd, header[offset..], bytes.view_of())
+        }
+    }
+}
+
+priv fn flush(fd: std.os.Fd, mut q: Queue, mut b: Budget, l: Limits, batch: [u8]) -> str
+    needs { std.sys.Net, std.sys.Clock } {
+    let limit = q.sent + TURN_BYTES
+    for _i in 0u64..TURN_PACKETS {
+        if q.count == 0 || q.sent >= limit { break }
+        let now = std.sys.Clock.now()
+        let .Some(p) = q.slots[q.head] else { assert false; break }
+        if now >= p.since + l.queue_ns { return "queue_timeout" }
+        let result = if batch.len == 0 { transmit(fd, p, q.offset) }
+            else { try std.sys.Net.send_vectored2(fd, batch, b"") }
+        match result {
+            .Ok(0) => return "write_eof",
+            .Ok(n) => advance(mut q, mut b, n, now),
+            .Err(e) => {
+                if e.kind is .WouldBlock { break }
+                return "write_error"
+            },
+        }
+        if batch.len != 0 { break }
+    }
+    ""
+}

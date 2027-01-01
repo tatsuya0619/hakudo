@@ -1,0 +1,164 @@
+"""Test FFplay joining a live FFmpeg stream partway through, separately from the main benchmark."""
+
+import argparse
+import csv
+import hashlib
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from fixture import listener, probe
+from run import server, terminate
+
+
+def watch(url, directory, publisher):
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIODRIVER="dummy")
+    cmd = [
+        "ffplay",
+        "-hide_banner",
+        "-nostats",
+        "-autoexit",
+        "-an",
+        "-vf",
+        "showinfo",
+        "-rtsp_transport",
+        "tcp",
+        url,
+    ]
+    start = time.monotonic_ns()
+    log = directory / "ffplay.log"
+    with log.open("wb") as output:
+        player = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=output, env=env)
+        try:
+            while player.poll() is None and time.monotonic_ns() - start < 10_000_000_000:
+                if b"checksum:" in log.read_bytes():
+                    break
+                time.sleep(0.005)
+            first = time.monotonic_ns() - start
+            if publisher.wait(timeout=14) != 0 or player.wait(timeout=6) != 0:
+                raise RuntimeError(f"client failure in {directory}")
+        finally:
+            terminate(player)
+    hashes = probe["showinfo_checksums"](log.read_bytes())
+    if not hashes or first >= 10_000_000_000:
+        raise RuntimeError(f"missing initial decode in {log}")
+    return first / 1e6, len(hashes), hashlib.sha256(b"".join(hashes)).hexdigest()
+
+
+def command(limit, realtime):
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats"]
+    if realtime:
+        cmd.extend(["-stats_period", "0.05", "-progress", "pipe:1", "-re"])
+    cmd.extend(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1280x720:rate=30",
+            "-frames:v",
+            "240",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "1",
+            "-preset",
+            "veryfast",
+            "-b:v",
+            "2M",
+            "-maxrate",
+            "2M",
+            "-bufsize",
+            "2M",
+            "-g",
+            "60",
+            "-bf",
+            "0",
+            "-sc_threshold",
+            "0",
+            "-x264-params",
+            "slices=1:open-gop=0",
+            "-f",
+            "rtsp",
+            "-rtsp_transport",
+            "tcp",
+        ]
+    )
+    if limit:
+        cmd.extend(["-pkt_size", "1200"])
+    return cmd
+
+
+def reference(*, frames=180):
+    """Decode directly from the selected IDR through the end of the stream."""
+    if frames not in (60, 120, 180):
+        raise ValueError("expected complete GOPs after the initial IDR")
+    blocks = []
+    with listener() as (sock, url):
+        sdp, _ = probe["exchange"](sock, url, command(True, False), blocks, max_blocks=8192, timeout=30)
+    starts, _ = probe["inspect_packets"](blocks, 1200, False)
+    if len(starts) != 4:
+        raise ValueError("expected four IDRs")
+    with listener() as (sock, url):
+        checksums = probe["decode"](sock, url, blocks[starts[-(frames // 60)] :], sdp, frames)
+    return hashlib.sha256(b"".join(checksums)).hexdigest()
+
+
+def trial(mtx, directory, limit):
+    directory.mkdir()
+    with server(mtx, directory) as (addr, _):
+        url = f"rtsp://{addr}/live"
+        cmd = command(limit, True)
+        progress = directory / "progress.log"
+        with progress.open("wb") as output:
+            publisher = subprocess.Popen(cmd + [url], stdin=subprocess.DEVNULL, stdout=output)
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and publisher.poll() is None:
+                    frames = re.findall(rb"(?m)^frame=(\d+)", progress.read_bytes())
+                    if frames and int(frames[-1]) >= 20:
+                        break
+                    time.sleep(0.005)
+                else:
+                    raise RuntimeError("publisher did not reach frame 20")
+                result = watch(url, directory, publisher)
+            finally:
+                terminate(publisher)
+    log = (directory / "server.log").read_text()
+    changed = "1472 > 1452" in log
+    if changed == limit or log.count("is reading from path 'live'") != 1 or " ERR " in log:
+        raise RuntimeError(f"unexpected stream in {directory}")
+    return [int(frames[-1]), int(changed), *result]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mediamtx", type=Path)
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    args.out.mkdir()
+    with (args.out / "phase-2-interop.csv").open("x", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(
+            ["rep", "pkt_size", "start_frame", "repacketized", "first_ms", "frames", "showinfo_sha256"]
+        )
+        expected = reference()
+        for rep in range(1, 6):
+            for limit in (True, False) if rep % 2 else (False, True):
+                label = "1200" if limit else "default"
+                row = [
+                    rep,
+                    label,
+                    *trial(args.mediamtx.resolve(), args.out.resolve() / f"{rep}-{label}", limit),
+                ]
+                if row[-2] != 180 or row[-1] != expected:
+                    raise RuntimeError(f"unexpected decoded frames: {row}")
+                writer.writerow(row)
+                f.flush()
+                print(*row, flush=True)
+
+
+if __name__ == "__main__":
+    main()

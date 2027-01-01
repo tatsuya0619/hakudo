@@ -1,0 +1,66 @@
+namespace hakudo
+
+@tag("roundtrip")
+test "RTSP SETUP preserves channels and control fields" (seed: u64, mut t: std.Tape) {
+    let port = 1 + t.pick(65535)
+    let cseq = "00${t.pick(1000000)}"
+    let session = "Viewer-$seed"
+    let first = t.pick(255)
+    let second = first + 1
+    let record = t.pick(2) == 1
+    let track = if record { "/live/streamid=0" } else { "/live/trackID=0" }
+    let mode = if record { "record" } else { "play" }
+    let label = if t.pick(2) == 1 { "CSeq" } else { "cSEQ" }
+    let header = "SETUP rtsp://127.0.0.1:$port$track RTSP/1.0\r\n$label: $cseq\r\n"
+    header.push("Session: $session;timeout=60\r\n")
+    header.push("Transport: RTP/AVP/TCP;unicast;interleaved=$first-$second;mode=\"$mode\"\r\n\r\n")
+    let req = parse_request(header)
+    assert req.status == 200 && req.method == "SETUP"
+    assert req.path == track && req.session == session && req.cseq == cseq
+    assert req.record == record && req.rtp == first.to_u8() && req.rtcp == second.to_u8()
+}
+
+@tag("roundtrip")
+test "RTP round trip preserves numbering across frames" (seed: u64, mut t: std.Tape) {
+    let seq = t.pick(65536)
+    let timestamp = t.pick(4294967296)
+    let count = 1 + t.pick(8)
+    let state = rtp_state()
+    for i in 0u64..count {
+        let n = (seq + i).to_u16()
+        let stamp = (timestamp + i * 3000).to_u32()
+        let e = sample_event(mut state, n, stamp, true, [0x65u8, 128, seed.to_u8()])
+        assert e.kind is .Include && e.start && e.end && e.idr
+        assert e.seq == n && e.timestamp == stamp && e.gap == 0
+    }
+    assert state.received == count && state.lost == 0
+}
+
+@tag("roundtrip")
+test "RTCP sender reports preserve the sender and the middle NTP bits" (seed: u64, mut t: std.Tape) {
+    let sender = t.pick(4294967295).to_u32()
+    let seconds = t.pick(2000000000)
+    let nanos = t.pick(1000000000)
+    let stamp = t.pick(4294967296).to_u32()
+    let sr = rtcp_sr(sender, seconds * 1000000000 + nanos, stamp, seed, t.pick(100000000))
+    let .Some(report) = rtcp_packet(sr, true, .Some(sender), 0xffffffff) else { assert false; return }
+    let high = (seconds + 2208988800) % 65536
+    let low = nanos * 65536 / 1000000000
+    assert report.sr && !report.rr && !report.bye && report.sender == sender
+    assert report.lsr == (high * 65536 + low).to_u32()
+    assert std.bytes.load_u32_be(sr, 16) == stamp
+}
+
+@tag("roundtrip")
+test "SDP normalizes publisher metadata while preserving the H264 parameters" (seed: u64, mut t: std.Tape) {
+    let origin = "o=- $seed ${t.pick(1000000)} IN IP4 127.0.0.1"
+    let source = publisher_sdp_fixture().replace("o=- 0 0 IN IP4 127.0.0.1", origin)
+    source = source.replace("No Name", "test stream ${t.pick(1000000)}")
+    let expected = viewer_sdp_fixture()
+    if t.pick(2) == 1 {
+        source = source.replace("; profile-level-id=64001F", "")
+        expected = expected.replace("profile-level-id=64001F; ", "")
+    }
+    let .Some(video) = parse_sdp(source) else { assert false; return }
+    assert video.text == expected
+}

@@ -1,0 +1,55 @@
+namespace hakudo
+
+@derive(Copy)
+priv struct Stats {
+    accepted: u64 = 0,
+    refused: u64 = 0,
+    closed: u64 = 0,
+    log_drops: u64 = 0,
+    loop_ns: u64 = 0,
+}
+
+priv fn log_line(mut stats: Stats, message: str) needs { std.os.Libc } {
+    let out = std.os.poll_batch(1, std.os.POLLOUT)
+    let available = std.os.Libc.poll(mut out, std.ffi.CNfds.from_u64(1), 0) ?? 0
+    if available > 0 && (out.items[0].revents & std.os.POLLOUT) != 0 && message.len() < 512 {
+        let size = std.os.Libc.write(1, "$message\n") ?? 0
+        if size.to_u64() == message.len() + 1 { return }
+    }
+    stats.log_drops += 1
+}
+
+priv fn peer_port(fd: std.os.Fd) -> u16 needs { std.os.Libc } fails { std.os.Errno } {
+    let addr = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+    let len = std.os.SockLen { len: 128 }
+    let _ = std.os.Libc.getpeername(fd.borrow().raw_fd(), mut addr, mut len)?
+    match std.os.sockaddr_decode(addr, len.len)? {
+        .V4 { port, .. } => port,
+        .V6 { .. } => 0,
+    }
+}
+
+priv fn log_close(mut stats: Stats, p: Peer, now: u64) needs { std.os.Libc } {
+    let age = if p.q.count == 0 { 0u64 } else { now - oldest(p.q) }
+    let msg = "event=closed token=${p.token} port=${p.port} gen=${p.session.generation} state=${p.session.stage}"
+    msg.push(" reason=${p.reason} status=${p.status} rx=${p.received} tx=${p.q.sent}")
+    msg.push(" rtp=${p.q.rtp} rtcp_in=${p.reports} rtcp_out=${p.q.rtcp} pending=${p.q.count}")
+    msg.push(" skipped=${p.q.skipped} resumes=${p.q.resumes}")
+    msg.push(" peak_n=${p.q.peak_count} peak_bytes=${p.q.peak_bytes} peak_ns=${std.num.max(p.q.peak_age, age)}")
+    log_line(mut stats, msg)
+}
+
+priv fn log_source(mut stats: Stats, src: Source) needs { std.os.Libc } {
+    let msg = "event=source_end gen=${src.path.owner} rtp=${src.input.received} missing=${src.input.lost}"
+    msg.push(" duplicate=${src.duplicate} late=${src.late} damaged=${src.damaged} incomplete=${src.incomplete} frames=${src.frames}")
+    msg.push(" idr=${src.keys} peak_frame=${src.peak}")
+    log_line(mut stats, msg)
+}
+
+priv fn log_totals(mut stats: Stats, event: str, b: Budget) needs { std.os.Libc } {
+    let msg = "event=$event accepted=${stats.accepted} refused=${stats.refused} closed=${stats.closed}"
+    msg.push(" active=${stats.accepted - stats.closed} refs=${b.refs} bodies=${b.bodies} queued=${b.queued}")
+    msg.push(" bytes=${b.total} stream=${b.stream} peak=${b.peak} peak_stream=${b.peak_stream}")
+    msg.push(" loop_ns=${stats.loop_ns} log_drops=${stats.log_drops}")
+    log_line(mut stats, msg)
+}

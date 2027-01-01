@@ -1,0 +1,59 @@
+1000 (GOMAXPROCS=14, writeQueueSize=512, writeTimeout=10s)
+File: mediamtx
+Type: cpu
+Time: 2026-12-30 02:06:20 JST
+Duration: 10.14s, Total samples = 43.38s (427.93%)
+Showing nodes accounting for 41.24s, 95.07% of 43.38s total
+Dropped 104 nodes (cum <= 0.22s)
+Showing top 20 nodes out of 45
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     41.22s 95.02%  internal/poll.ignoringEINTRIO (inline)
+    41.22s 95.02% 95.02%     41.22s 95.02%  syscall.rawsyscalln
+         0     0% 95.02%     41.22s 95.02%  syscall.syscall
+         0     0% 95.02%     41.22s 95.02%  syscall.syscalln
+         0     0% 95.02%     41.08s 94.70%  github.com/bluenviron/gortsplib/v5/internal/asyncprocessor.(*Processor).run
+         0     0% 95.02%     41.08s 94.70%  github.com/bluenviron/gortsplib/v5/internal/asyncprocessor.(*Processor).runInner
+         0     0% 95.02%     41.06s 94.65%  github.com/bluenviron/gortsplib/v5.(*serverSessionFormat).writePacketRTPEncoded.func1
+         0     0% 95.02%     41.06s 94.65%  github.com/bluenviron/gortsplib/v5.(*serverSessionFormat).writePacketRTPInQueueTCP
+         0     0% 95.02%     41.06s 94.65%  github.com/bluenviron/gortsplib/v5/internal/bytecounter.(*ByteCounter).Write
+         0     0% 95.02%     41.06s 94.65%  github.com/bluenviron/gortsplib/v5/pkg/conn.(*Conn).WriteInterleavedFrame
+         0     0% 95.02%     41.06s 94.65%  internal/poll.(*FD).Write
+         0     0% 95.02%     41.06s 94.65%  net.(*conn).Write
+         0     0% 95.02%     41.06s 94.65%  net.(*netFD).Write
+         0     0% 95.02%     41.06s 94.65%  syscall.Write (inline)
+         0     0% 95.02%     41.06s 94.65%  syscall.write
+         0     0% 95.02%      1.33s  3.07%  runtime.mcall
+         0     0% 95.02%      1.33s  3.07%  runtime.schedule
+     0.01s 0.023% 95.04%      1.29s  2.97%  runtime.findRunnable
+         0     0% 95.04%      1.29s  2.97%  runtime.park_m
+     0.01s 0.023% 95.07%      1.14s  2.63%  runtime.netpoll
+
+mtx2-q64-normal (GOMAXPROCS=2, writeQueueSize=64, writeTimeout=10s)
+File: mediamtx
+Type: cpu
+Time: 2026-12-30 02:06:47 JST
+Duration: 10.10s, Total samples = 10370ms (102.65%)
+Showing nodes accounting for 10010ms, 96.53% of 10370ms total
+Dropped 53 nodes (cum <= 51.85ms)
+Showing top 20 nodes out of 57
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     9580ms 92.38%  internal/poll.ignoringEINTRIO (inline)
+         0     0%     0%     9580ms 92.38%  syscall.syscall
+         0     0%     0%     9580ms 92.38%  syscall.syscalln
+    9570ms 92.29% 92.29%     9570ms 92.29%  syscall.rawsyscalln
+         0     0% 92.29%     9370ms 90.36%  github.com/bluenviron/gortsplib/v5.(*serverSessionFormat).writePacketRTPEncoded.func1
+         0     0% 92.29%     9370ms 90.36%  github.com/bluenviron/gortsplib/v5.(*serverSessionFormat).writePacketRTPInQueueTCP
+         0     0% 92.29%     9370ms 90.36%  github.com/bluenviron/gortsplib/v5/internal/asyncprocessor.(*Processor).run
+         0     0% 92.29%     9370ms 90.36%  github.com/bluenviron/gortsplib/v5/internal/asyncprocessor.(*Processor).runInner
+         0     0% 92.29%     9370ms 90.36%  github.com/bluenviron/gortsplib/v5/internal/bytecounter.(*ByteCounter).Write
+         0     0% 92.29%     9370ms 90.36%  github.com/bluenviron/gortsplib/v5/pkg/conn.(*Conn).WriteInterleavedFrame
+         0     0% 92.29%     9370ms 90.36%  internal/poll.(*FD).Write
+         0     0% 92.29%     9370ms 90.36%  net.(*conn).Write
+         0     0% 92.29%     9370ms 90.36%  net.(*netFD).Write
+         0     0% 92.29%     9370ms 90.36%  syscall.Write (inline)
+         0     0% 92.29%     9370ms 90.36%  syscall.write
+         0     0% 92.29%      520ms  5.01%  github.com/bluenviron/gortsplib/v5.(*serverConnReader).readFuncTCP
+         0     0% 92.29%      520ms  5.01%  github.com/bluenviron/gortsplib/v5.(*serverConnReader).run
+         0     0% 92.29%      520ms  5.01%  github.com/bluenviron/gortsplib/v5.(*serverConnReader).runInner
+         0     0% 92.29%      440ms  4.24%  runtime.findRunnable
+     440ms  4.24% 96.53%      440ms  4.24%  runtime.kevent

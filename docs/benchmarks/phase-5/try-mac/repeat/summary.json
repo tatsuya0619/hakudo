@@ -1,0 +1,78 @@
+{
+  "started": "2026-12-31T19:54:26+09:00",
+  "host": {
+    "arch": "arm64",
+    "macos": "27.3.1"
+  },
+  "python": "3.14.6",
+  "tools": {
+    "blood": "blood 0.0.26 (#26b18274, store vintage #33f2e756)",
+    "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+    "ffplay": "ffplay version 9.0.2 Copyright (c) 2003-2026 the FFmpeg developers",
+    "go": "go version go1.27.4 darwin/arm64"
+  },
+  "fd_limit": 1048575,
+  "binary": {
+    "bytes": 603554,
+    "codesign_verify_strict": true,
+    "file": "Mach-O 64-bit executable arm64",
+    "linked": [
+      "usr/lib/libSystem.B.dylib"
+    ],
+    "minos": "15.0",
+    "sdk": "27.3",
+    "sha256": "e39320adff7c1420d9f0adce1723d656feb7898fae8faefe609047cdab82ebec",
+    "signature": "adhoc"
+  },
+  "uninstalled": true,
+  "playback": {
+    "showinfo_sha256": "0b21618e867bc38eec5a60da7f6a0881573ce3c7d2e4cfabc8ff641e44793b19",
+    "frames_each": 180,
+    "first_decode_ms": [
+      2253.15025,
+      2252.559375
+    ]
+  },
+  "comparison": {
+    "mtx1-100-normal": {
+      "received": 452800,
+      "reported_drops": 0,
+      "send_lag_max_us": 2108.792,
+      "host_pct": 7.810871986490856,
+      "load_cpu": 17.720875379669145,
+      "max_gap_ms": 110.285,
+      "delivery": true,
+      "quality": true
+    },
+    "cut-100-normal": {
+      "received": 452800,
+      "reported_drops": 0,
+      "send_lag_max_us": 16987.542,
+      "host_pct": 8.545936648989537,
+      "load_cpu": 14.62804886974468,
+      "max_gap_ms": 112.157583,
+      "delivery": true,
+      "quality": true
+    },
+    "resume-100-normal": {
+      "received": 452800,
+      "reported_drops": 0,
+      "send_lag_max_us": 3982.625,
+      "host_pct": 8.394539787180682,
+      "load_cpu": 12.493595057827298,
+      "max_gap_ms": 111.300042,
+      "delivery": true,
+      "quality": true
+    },
+    "mtx2-100-normal": {
+      "received": 452800,
+      "reported_drops": 0,
+      "send_lag_max_us": 2248.834,
+      "host_pct": 8.480985306828003,
+      "load_cpu": 28.198344563188687,
+      "max_gap_ms": 110.713584,
+      "delivery": true,
+      "quality": true
+    }
+  }
+}

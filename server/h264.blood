@@ -1,0 +1,99 @@
+namespace hakudo
+
+@derive(Copy)
+priv enum H264Picture { None, NonIdr, Idr }
+
+@derive(Copy)
+priv struct H264Frame {
+    picture: H264Picture = .None,
+    fu: Option<u8> = .None,
+    fu_bytes: u64 = 0,
+}
+
+// SDP includes NAL headers in SPS and PPS. Compare FU-A fragments without reassembling them.
+priv fn h264_parameter(expected: [u8], header: u8, data: [u8], offset: u64, last: bool) -> RtpKind {
+    let start = 1 + offset
+    let end = start + data.len
+    if end > expected.len || expected[0] != header || !data.eq(expected[start..end])
+        || (last && end != expected.len) { return .Fatal }
+    .Include
+}
+
+priv fn h264_part(mut frame: H264Frame, header: u8, data: [u8], offset: u64,
+    last: bool, sps: [u8], pps: [u8]) -> RtpKind {
+    let kind = header & 31
+    let reference = header & 96 != 0
+    if (kind == 5 && !reference) || (reference && (kind == 6 || (kind >= 9 && kind <= 12))) {
+        return .Damaged
+    }
+    if kind == 7 { return h264_parameter(sps, header, data, offset, last) }
+    if kind == 8 { return h264_parameter(pps, header, data, offset, last) }
+    if kind != 1 && kind != 5 && (kind < 6 || kind > 12) { return .Fatal }
+    if offset == 0 && data.len == 0 && last { return .Damaged }
+    if offset == 0 && data.len > 0 && (kind == 1 || kind == 5) {
+        // In ue(v), a leading 1 means first_mb_in_slice = 0. Reject starts at later slices.
+        let first = data[0] & 128 != 0
+        if first != (frame.picture is .None) { return .Damaged }
+        if !first && (kind == 5) != (frame.picture is .Idr) { return .Damaged }
+        frame.picture = if kind == 5 { .Idr } else { .NonIdr }
+    }
+    .Include
+}
+
+priv fn h264_payload(mut frame: H264Frame, data: [u8], sps: [u8], pps: [u8]) -> RtpKind {
+    if data[0] & 128 != 0 { return .Damaged }
+    let kind = data[0] & 31
+    if kind == 28 {
+        if data.len < 2 { return .Damaged }
+        let start = data[1] & 128 != 0
+        let last = data[1] & 64 != 0
+        let header = (data[0] & 96) | (data[1] & 31)
+        if start {
+            if last || frame.fu is .Some(_) { return .Damaged }
+            frame.fu = .Some(header)
+            frame.fu_bytes = 0
+        } else {
+            let .Some(previous) = frame.fu else { return .Damaged }
+            if previous != header { return .Damaged }
+        }
+        let result = h264_part(mut frame, header, data[2..], frame.fu_bytes, last, sps, pps)
+        frame.fu_bytes += data.len - 2
+        if last { frame.fu = .None }
+        return result
+    }
+    if frame.fu is .Some(_) { return .Damaged }
+    if kind != 24 { return h264_part(mut frame, data[0], data[1..], 0, true, sps, pps) }
+
+    // FFmpeg can set the outer STAP-A NRI to zero. Check each NAL unit inside.
+    let parts = std.bytes.Reader.new(data[1..])
+    if parts.remaining() == 0 { return .Fatal }
+    while parts.remaining() > 0 {
+        let .Some(n) = parts.u16_be() else { return .Fatal }
+        let .Some(nal) = parts.take(n.to_u64()) else { return .Fatal }
+        if nal.len == 0 { return .Fatal }
+        if nal[0] & 128 != 0 { return .Damaged }
+        let result = h264_part(mut frame, nal[0], nal[1..], 0, true, sps, pps)
+        if !(result is .Include) { return result }
+    }
+    .Include
+}
+
+priv fn parameter_change(data: [u8], sps: [u8], pps: [u8]) -> bool {
+    let kind = data[0] & 31
+    if kind == 7 { return !data.eq(sps) }
+    if kind == 8 { return !data.eq(pps) }
+    if kind == 28 && data.len >= 2 {
+        let fragment = data[1] & 31
+        return fragment == 7 || fragment == 8
+    }
+    if kind != 24 { return false }
+    let parts = std.bytes.Reader.new(data[1..])
+    while parts.remaining() > 0 {
+        let .Some(n) = parts.u16_be() else { return true }
+        let .Some(nal) = parts.take(n.to_u64()) else { return true }
+        if nal.len == 0 { return true }
+        let t = nal[0] & 31
+        if (t == 7 && !nal.eq(sps)) || (t == 8 && !nal.eq(pps)) { return true }
+    }
+    false
+}

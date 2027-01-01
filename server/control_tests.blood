@@ -1,0 +1,52 @@
+namespace hakudo
+
+test "a reservation blocks a second source and becomes visible only on RECORD" {
+    provide { std.sys.Random.Fixed } {
+        let path = Publication {}
+        let source = Session { until: 1 }
+        let reader = Session { until: 1 }
+        let open = parse_request("ANNOUNCE /live RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: 314\r\n\r\n")
+        let setup = parse_request("SETUP /live/streamid=0 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=6-7;mode=record\r\n\r\n")
+        let describe = parse_request("DESCRIBE /live RTSP/1.0\r\nCSeq: 2\r\n\r\n")
+        assert transition(mut source, mut path, 11, open, publisher_sdp_fixture()) == 200
+        assert transition(mut reader, mut path, 12, open, publisher_sdp_fixture()) == 455
+        assert transition(mut source, mut path, 11, setup, "") == 200
+        assert source.id.len() == 32 && source.rtp == 6 && source.rtcp == 7
+        assert transition(mut reader, mut path, 12, describe, "") == 404
+        let record = parse_request("RECORD /live RTSP/1.0\r\nCSeq: 3\r\nSession: ${source.id}\r\n\r\n")
+        assert transition(mut source, mut path, 11, record, "") == 200
+        assert is_source(source) && path.live && path.owner == 11
+        let req = parse_request("DESCRIBE /live RTSP/1.0\r\nCSeq: 3\r\n\r\n")
+        assert transition(mut reader, mut path, 12, req, "") == 200
+        let answer = response(req, 200, reader, path, Limits {})
+        assert answer.ends_with(viewer_sdp_fixture()) && answer.contains("Content-Base: rtsp://127.0.0.1:8554/live/\r\n")
+        let view = parse_request("SETUP /live/trackID=0 RTSP/1.0\r\nCSeq: 4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=4-5\r\n\r\n")
+        assert transition(mut reader, mut path, 12, view, "") == 200
+        path.ssrc = 0x0012abcd
+        let transport = response(view, 200, reader, path, Limits {})
+        assert transport.contains("interleaved=4-5;ssrc=0012ABCD\r\n")
+        let play = parse_request("PLAY /live/ RTSP/1.0\r\nCSeq: 5\r\nSession: ${reader.id}\r\n\r\n")
+        assert transition(mut reader, mut path, 12, play, "") == 200
+        assert is_reader(reader) && reader.stage is .Waiting
+        let reply = response(play, 200, reader, path, Limits {})
+        assert !reply.contains("RTP-Info:") && reply.contains("CSeq: 5\r\n")
+        assert transition(mut reader, mut path, 12, play, "") == 400
+    }
+}
+
+test "a PLAY is bound to the session and to the publication in DESCRIBE" {
+    provide { std.sys.Random.Fixed } {
+        let path = Publication { owner: 4, live: true }
+        let reader = Session { until: 1 }
+        let play = parse_request("PLAY /live RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        assert transition(mut reader, mut path, 17, play, "") == 455
+        reader.stage = .PlaySetup
+        reader.id = "own"
+        reader.generation = 4
+        let other = parse_request("PLAY /live RTSP/1.0\r\nCSeq: 2\r\nSession: other\r\n\r\n")
+        assert transition(mut reader, mut path, 17, other, "") == 454
+        path.owner = 5
+        let old = parse_request("PLAY /live RTSP/1.0\r\nCSeq: 3\r\nSession: own\r\n\r\n")
+        assert transition(mut reader, mut path, 17, old, "") == 454
+    }
+}

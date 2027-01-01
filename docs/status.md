@@ -1,0 +1,57 @@
+# Project status
+
+**We are preparing to publish Hakudo under the MIT license.** The documentation, code comments, and reports are in English. The archived measurements and hashes still describe the builds and tools used for those runs. [Checks after the rename](release.md#checks-after-the-hakudo-rename) · [Pre-publication checklist](release.md#before-publishing-the-source) · [Distribution policy](decisions/0010-oss-distribution.md)
+
+[Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [compares decoded video from two FFplay viewers](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
+
+## What we have verified
+
+On Ubuntu, we test TCP connections and decoding with both the default glibc build and the [static musl build](development.md#build-a-static-linux-executable). Linux distribution remains undecided. The `--resync 1` option and process performance measurements still require macOS. The Mac performance and endurance results below apply only to the tested Mac setups.
+
+In the [Mac mini checks after the rename](release.md#checks-after-the-hakudo-rename), `hakudo` ran as a single executable. Both FFplay viewers matched the reference for all 180 frames. All 4 conditions in the [short comparison with 100 viewers](benchmarks/hakudo-smoke/summary.json) met the delivery and measurement criteria.
+
+The following Phase 5 results [predate the rename](decisions/0011-hakudo.md#historical-test-records). Use the [saved records and instructions](benchmarks/phase-5-method.md) to recompute them.
+
+**[An M4 MacBook Air completed the source build and short comparison](benchmarks/phase-5-macbook.md).** Both FFplay viewers matched the direct decode for all 180 frames. With 100 viewers reading at the normal rate, all 4 conditions had 0 missing packets during measurement. Each condition ran once, so treat the values as indicative. The developer also watched [video relayed by the Mac mini build](release.md#playback-on-a-macbook-air) in FFplay.
+
+We ran the following stability tests and comparisons on `127.0.0.1` on a Mac mini (Apple M4 Pro, macOS 27.3.1). [Start and watch a stream](development.md#publish-and-watch-a-stream) · [Scope and logs](relay.md) · [Recovery](recovery.md)
+
+- **All 1,000 viewers received every RTP packet for 2 hours.** The p99 in each 5-minute window ranged from 13.130 to 13.358 ms. Median resident set size (RSS) was 12.34 MiB in both the first and last 15 minutes. File descriptor (FD) counts and reservations returned to their idle values when all viewers left. RSS was still 12.34 MiB after 60 seconds.
+- **While 950 viewers stayed connected, each of the other 50 reconnected 180 times.** Across 9,000 reconnections under the [test conditions](decisions/0008-phase-5-scope.md), no packets were missing from the first complete IDR frame onward.
+- **The repeat run with 1,000 normal viewers met both the numerical targets and the stretch goal in the [short comparison after the connection limit changed](benchmarks/phase-5-comparison.md).** Median values for the default myaku configuration were 12.31 MiB peak RSS, 10.30 KiB additional RSS per viewer, 17.58% CPU, and 12.61 ms p99. MediaMTX with parallelism 2 reported drops for normal viewers in the initial normal run and the repeated slow and stalled runs. Those comparisons remain inconclusive.
+- **The server disconnects slow or stalled viewers when the send queue hits a limit.** Each condition ran once, with 10 rounds of restricted reads lasting 16 seconds each. All 50 affected viewers disconnected every time. The 950 normal viewers received all expected data. All 5 viewers checked for decoding in each round received fresh video within 3 seconds of starting to reconnect. Automatic reconnection depends on the client.
+- **[A second build on the same Mac](release.md#rebuild-from-source) reproduced the tested executable.** With the official Blood 0.0.26 toolchain and an empty cache, the result matched the 603,554 B binary byte for byte. We deployed 1 executable and observed only OS runtime dependencies. We also tested [forced termination, restart, and publisher shutdown](benchmarks/phase-5.md#failure-impact-and-recovery).
+
+## Next decisions
+
+1. Before source publication, the owner must check the [copyright notice](../LICENSE), [sources of third-party data](../THIRD-PARTY-NOTICES.md), and [private reporting channel](../SECURITY.md). If the public project starts with a fresh history, approve creation of the destination and publication separately.
+2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
+3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
+
+## Connection count and memory budgets
+
+- **We [removed the fixed cap](decisions/0009-connection-limits.md) and kept the default of 1,024.** The [TCP connection test](../experiments/phase3/test_relay.py) connected 1 publisher and 1,025 viewers. All viewers received RTP after the server rejected connection 1,027 and again after we replaced 1 viewer.
+- **With [10,000 connection slots](development.md#set-connection-and-memory-limits), the memory budget alone could limit admission.** We tested 2 pairs of stream and total budgets. One used 6,901,456 B and 64 MiB. The other used 12 MiB and 15,179,856 B. Both rejected connection 1,027 with `memory_limit`. We have not measured sustained performance above 1,000 viewers.
+
+## Phase 4 comparisons and limitations
+
+These results refer to [myaku before the rename](decisions/0011-hakudo.md#historical-test-records).
+
+- **With a publisher sending each frame in a burst, the relay met the numerical targets and the stretch goal for 1,000 normal viewers.** In the [5 sets used for the verdict](benchmarks/phase-4/main/runs.csv), default myaku recorded 12.30 MiB peak RSS, 10.30 KiB additional RSS per viewer, 17.80% CPU, and 12.85 ms p99. All four values were lower than for MediaMTX v1.23.0 at parallelism 1 and 2. All 4,528,000 expected RTP packets across the viewers arrived within the measurement window every time.
+- **In [additional tests of packet timing within a frame](benchmarks/phase-4-pacing.md), myaku beat both settings on all 4 metrics in 5 of 9 conditions.** With 1,000 viewers and packets evenly spaced over 20 ms, myaku had lower p99 time to receive a complete frame. The first packet arrived sooner with MediaMTX. At 30 ms, all packets eventually arrived, but myaku delivered less than 99.9% of the expected bytes before the drain period in 4 of 5 trials. With [500 viewers](benchmarks/phase-4-pacing.md#where-did-the-result-reverse-at-500-viewers), both MediaMTX settings had lower RTP p99 for even spacing over 25 and 30 ms and for a 20 ms delay on the final packet alone.
+- We implemented [frame batching and incremental receive buffer allocation](benchmarks/phase-4.md#effect-of-each-change). By default, the relay closes a viewer connection if its send queue cannot stay within 128 items, 128 KiB, and 250 ms.
+- **Slow and stalled readers remain a limitation.** When 50 of 1,000 viewers slowed or stopped reading, the 950 normal viewers received all expected data. All 50 affected viewers disconnected on every default run. The experimental `--resync 1` option reduced disconnections to 0 in the main runs. Slow viewers received 40.61%, below the MediaMTX results of 42.53% and 42.91%.
+- **A surviving connection does not guarantee video recovery.** In [decoding tests](benchmarks/phase-4.md#video-recovery) with `--resync 1`, all 250 stalled viewer sessions decoded fresh video when reads resumed at 20 seconds. At 20.5 seconds, sequence numbers jumped and 0 viewers decoded fresh video with FFmpeg 9.0.2 before observation ended. With the default disconnect policy, all 250 viewer sessions recovered after 1 reconnection at either timing.
+
+The records include failed measurements, including the [initial send delay](benchmarks/phase-4-method.md#initial-runs-and-rerun) and an [interrupted decoding test](benchmarks/phase-4-method.md#why-we-reran-the-decoding-tests). Each main comparison ran for 20 seconds. The 2-hour Phase 5 test covered myaku alone.
+
+## Earlier implementation and checks
+
+- The [Phase 3 MVP](benchmarks/phase-3.md) relayed a stream from FFmpeg to multiple FFplay viewers. We verified that viewers joining or reconnecting could decode from a complete IDR frame. See the [original scope and limits](decisions/0006-mvp-scope.md).
+- [Phase 2 measurements](benchmarks/phase-2.md) showed that MediaMTX queue depth and parallelism affected latency and the fraction of data slow viewers received. We then set the [numerical targets and stretch goal](decisions/0007-performance-targets.md).
+
+## Approved initial design
+
+After [Phase 1 research](research/index.md), we limited the [initial use of Blood 0.0.26](decisions/0001-use-blood.md) to experiments on a trusted Mac mini. We started with [one process](decisions/0002-process-model.md), [one event loop](decisions/0003-concurrency-model.md), and [bounded shared buffers and send queues](decisions/0004-buffer-management.md). The plaintext relay on the target Mac requires [no runtime dependencies outside the OS](decisions/0005-dependencies.md). The [Mac distribution uses one executable](decisions/0010-oss-distribution.md). Missing tools left some [Linux build questions](research/distribution.md) open at that stage.
+
+[Roadmap](roadmap.md) · [Development guide](development.md)

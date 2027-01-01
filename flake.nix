@@ -1,0 +1,57 @@
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.blood.url = "github:davidpdrsn/blood-flake";
+  inputs.blood.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs =
+    { nixpkgs, blood, ... }:
+    let
+      inherit (nixpkgs) lib;
+      systems = [
+        "aarch64-darwin"
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      armLinuxBlood =
+        let
+          pkgs = nixpkgs.legacyPackages.aarch64-linux;
+          version = blood.packages.x86_64-linux.default.version;
+          archive = pkgs.fetchurl {
+            url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-arm64.tar.gz";
+            sha256 = "5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870";
+          };
+        in
+        pkgs.runCommand "blood-${version}" { dontFixup = true; } ''
+          mkdir -p "$out/lib/blood" "$out/bin"
+          tar -xzf ${archive} -C "$out/lib/blood"
+          ln -s ../lib/blood/blood ../lib/blood/blood-dev "$out/bin/"
+        '';
+    in
+    {
+      devShells = lib.genAttrs systems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          linux = pkgs.stdenv.hostPlatform.isLinux;
+        in
+        {
+          default = pkgs.mkShellNoCC {
+            packages = [
+              (if system == "aarch64-linux" then armLinuxBlood else blood.packages.${system}.default)
+              pkgs.go
+              pkgs.python3
+              pkgs.ffmpeg.bin
+            ]
+            ++ lib.optional linux pkgs.lld;
+            shellHook = ''
+              unset BLOOD_TOOLCHAIN BLOOD_STD_STORE
+            ''
+            + lib.optionalString linux ''
+              export BLOOD_CC=/usr/bin/clang
+              export BLOOD_MUSL_SYSROOT=${pkgs.musl}
+            '';
+          };
+        }
+      );
+    };
+}

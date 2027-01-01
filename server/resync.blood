@@ -1,0 +1,107 @@
+namespace hakudo
+
+priv const PROBE_INTERVAL: u64 = 10 * MS
+
+// Even at offset 0, the frame continues if the previous RTP packet had no marker.
+priv fn discard_video(mut q: Queue, mut b: Budget, now: u64) -> u64 {
+    let started = q.in_frame
+    let first_rtp = true
+    let kept = 0u64
+    let frames = 0u64
+    for i in 0u64..q.count {
+        let index = (q.head + i) % q.slots.len()
+        let slot = std.mem.take(mut q.slots[index])
+        let .Some(item) = move slot else { assert false; break }
+        if item.packet.kind is .Rtp {
+            if i == 0 && q.offset > 0 { started = true }
+            if first_rtp && !started { q.resume_at = 0 }
+            first_rtp = false
+            if !started {
+                if item.packet.marker { frames += 1 }
+                q.peak_age = std.num.max(q.peak_age, now - item.since)
+                q.bytes -= item.packet.wire
+                b.queued -= 1
+                release_entry(mut b, move item)
+                continue
+            }
+            if item.packet.marker { started = false }
+        }
+        let dest = (q.head + kept) % q.slots.len()
+        let old = std.mem.replace(mut q.slots[dest], .Some(move item))
+        if move old is .Some(p) { release_entry(mut b, move p); assert false }
+        kept += 1
+    }
+    q.probe_at = 0
+    q.count = kept
+    frames
+}
+
+priv fn skip_frames(mut s: Session, mut q: Queue, mut b: Budget, now: u64, incoming: u64) {
+    let since = q.resume_at
+    let skipped = incoming + discard_video(mut q, mut b, now)
+    if skipped == 0 { return }
+    q.skipped += skipped
+    if s.recovering { return }
+    s.stage = .Waiting
+    s.recovering = true
+    s.wait_at = if since != 0 && q.resume_at == 0 { since } else { now }
+}
+
+priv fn expire_queue(mut p: Peer, mut b: Budget, l: Limits, now: u64) {
+    if p.q.count == 0 || now < oldest(p.q) + l.queue_ns { return }
+    if l.resync && p.reason.is_empty() && is_reader(p.session) {
+        skip_frames(mut p.session, mut p.q, mut b, now, 0)
+        if p.q.count == 0 || now < oldest(p.q) + l.queue_ns { return }
+    }
+    terminate(mut p, "queue_timeout")
+}
+
+priv fn wait_deadline(s: Session, q: Queue, l: Limits) -> u64 {
+    let at = if s.wait_at == 0 { std.u64.MAX }
+        else { s.wait_at + (if s.recovering { l.session_ns } else { l.idr_ns }) }
+    if q.resume_at == 0 { at } else { std.num.min(at, q.resume_at + l.session_ns) }
+}
+
+priv fn send_room(fd: std.os.Fd, mut q: Queue, bytes: u64) -> bool needs { std.os.Libc } {
+    let end = q.sent + (q.bytes - q.offset) + bytes
+    if end <= q.credit_until { return true }
+    if std.os.target() is .MacOs {
+        let size = std.os.get_option(fd, std.os.SOL_SOCKET, std.os.SO_SNDBUF) ?? 0
+        let used = std.os.get_option(fd, std.os.SOL_SOCKET, std.os.SO_NWRITE) ?? -1
+        if size <= 0 || used < 0 { return true }
+        q.credit_until = q.sent + std.num.max(size - used, 0).to_u64()
+        return end <= q.credit_until || used == 0
+    }
+    true
+}
+
+priv fn fits_frame(q: Queue, f: Frame, l: Limits) -> bool {
+    q.count + f.packets.len() <= l.packets && q.bytes + f.bytes <= l.queue_bytes
+}
+
+priv fn skip_offer(mut p: Peer, f: Frame, mut b: Budget, l: Limits, now: u64) -> bool
+    needs { std.os.Libc } {
+    if p.q.count > 0 && now >= oldest(p.q) + l.queue_ns {
+        expire_queue(mut p, mut b, l, now)
+        if !p.reason.is_empty() { return true }
+    }
+    if p.session.stage is .Waiting && !f.idr { return false }
+    if f.packets.len() > l.packets { terminate(mut p, "queue_packets"); return true }
+    if f.bytes > l.queue_bytes { terminate(mut p, "queue_bytes"); return true }
+    if f.idr && !fits_frame(p.q, f, l) {
+        skip_frames(mut p.session, mut p.q, mut b, now, 0)
+    }
+    if !fits_frame(p.q, f, l) || (p.session.recovering && oldest_rtp(p.q) != std.u64.MAX) {
+        skip_frames(mut p.session, mut p.q, mut b, now, 1)
+        return true
+    }
+    if p.q.probe_at == 0 && !send_room(p.fd, mut p.q, f.bytes) {
+        if p.q.count == 0 && p.watch is .Read {
+            p.q.probe_at = now + PROBE_INTERVAL
+            return false
+        }
+        skip_frames(mut p.session, mut p.q, mut b, now, 1)
+        return true
+    }
+    false
+}

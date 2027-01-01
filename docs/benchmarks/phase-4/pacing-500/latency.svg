@@ -1,0 +1,289 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 760" role="img" aria-labelledby="title description">
+<title id="title">Relay latency by send span for 500 viewers</title>
+<desc id="description">The horizontal axis shows the send span within each frame. The plots show medians and ranges for three configurations. See the accompanying tables for values and verdicts.</desc>
+<style>
+.bg { fill: white }
+text { font: 16px -apple-system, sans-serif; fill: #435160 }
+.title { font-size: 19px; font-weight: 600; fill: #182638 }
+.grid { stroke: #dce3eb }
+.period { stroke: #737a87; stroke-width: 1.5; stroke-dasharray: 5 5 }
+.cut { color: #007463 }
+.mtx1 { color: #3457bc }
+.mtx2 { color: #b9540e }
+.cut, .mtx1, .mtx2 { stroke: currentColor; stroke-width: 2; fill: currentColor }
+.hollow { fill: white }
+@media (prefers-color-scheme:dark) {
+.bg, .hollow { fill: #121b28 }
+text, .title { fill: #e2e9ef }
+.grid { stroke: #354355 }
+.period { stroke: #acb7c6 }
+.cut { color: #60dabe }
+.mtx1 { color: #91b5ff }
+.mtx2 { color: #ffaa66 }
+}
+</style>
+<rect class="bg" width="1080" height="760"/>
+<g transform="translate(55 36.00)" class="cut"><circle r="5"/></g>
+<text class="title" x="69" y="43">myaku</text>
+<g transform="translate(200 36.00)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<text class="title" x="214" y="43">MediaMTX (1)</text>
+<g transform="translate(413 36.00)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<text class="title" x="427" y="43">MediaMTX (2)</text>
+<path class="period" d="M631 36h45"/>
+<text x="686" y="42">33.33 ms at 30 fps</text>
+<text class="title" x="1020" y="43" text-anchor="end">500 viewers</text>
+<g transform="translate(14 83)">
+<text x="85" y="276" text-anchor="middle">0</text>
+<text x="150" y="276" text-anchor="middle">5</text>
+<text x="215" y="276" text-anchor="middle">10</text>
+<text x="280" y="276" text-anchor="middle">15</text>
+<text x="345" y="276" text-anchor="middle">20</text>
+<text x="410" y="276" text-anchor="middle">25</text>
+<text x="475" y="276" text-anchor="middle">30</text>
+<text class="title" x="53" y="19">First send to each RTP arrival · p99 (ms)</text>
+<path class="grid" d="M52 250.00h456"/>
+<text x="42" y="255.00" text-anchor="end">0</text>
+<path class="grid" d="M52 198.75h456"/>
+<text x="42" y="203.75" text-anchor="end">10</text>
+<path class="grid" d="M52 147.50h456"/>
+<text x="42" y="152.50" text-anchor="end">20</text>
+<path class="grid" d="M52 96.25h456"/>
+<text x="42" y="101.25" text-anchor="end">30</text>
+<path class="grid" d="M52 45.00h456"/>
+<text x="42" y="50.00" text-anchor="end">40</text>
+<path class="period" d="M52 79.17h456"/>
+<path class="cut" d="M72 219.40V215.82"/>
+<g transform="translate(72 216.16)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M85 151.86V142.51"/>
+<g transform="translate(85 145.40)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M98 148.31V142.88"/>
+<g transform="translate(98 146.22)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M137 194.51V193.61"/>
+<g transform="translate(137 193.86)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M150 138.07V134.61"/>
+<g transform="translate(150 136.84)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M163 152.22V139.74"/>
+<g transform="translate(163 146.27)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M202 167.53V165.79"/>
+<g transform="translate(202 166.62)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M215 139.18V131.59"/>
+<g transform="translate(215 135.47)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M228 142.15V131.39"/>
+<g transform="translate(228 141.37)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M267 142.11V139.72"/>
+<g transform="translate(267 140.16)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M280 133.45V121.82"/>
+<g transform="translate(280 130.36)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M293 135.10V129.20"/>
+<g transform="translate(293 131.30)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M332 113.45V111.44"/>
+<g transform="translate(332 113.02)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M345 123.38V117.25"/>
+<g transform="translate(345 121.29)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M358 117.69V106.08"/>
+<g transform="translate(358 110.29)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M397 89.18V86.81"/>
+<g transform="translate(397 87.66)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M410 103.18V100.37"/>
+<g transform="translate(410 102.31)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M423 100.31V98.11"/>
+<g transform="translate(423 99.07)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M462 60.15V58.00"/>
+<g transform="translate(462 58.88)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M475 79.47V78.49"/>
+<g transform="translate(475 78.98)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M488 80.13V79.32"/>
+<g transform="translate(488 79.93)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+</g>
+<g transform="translate(538 83)">
+<text x="85" y="276" text-anchor="middle">0</text>
+<text x="150" y="276" text-anchor="middle">5</text>
+<text x="215" y="276" text-anchor="middle">10</text>
+<text x="280" y="276" text-anchor="middle">15</text>
+<text x="345" y="276" text-anchor="middle">20</text>
+<text x="410" y="276" text-anchor="middle">25</text>
+<text x="475" y="276" text-anchor="middle">30</text>
+<text class="title" x="53" y="19">Per-packet relay latency · p99 (ms)</text>
+<path class="grid" d="M52 250.00h456"/>
+<text x="42" y="255.00" text-anchor="end">0</text>
+<path class="grid" d="M52 198.75h456"/>
+<text x="42" y="203.75" text-anchor="end">10</text>
+<path class="grid" d="M52 147.50h456"/>
+<text x="42" y="152.50" text-anchor="end">20</text>
+<path class="grid" d="M52 96.25h456"/>
+<text x="42" y="101.25" text-anchor="end">30</text>
+<path class="grid" d="M52 45.00h456"/>
+<text x="42" y="50.00" text-anchor="end">40</text>
+<path class="period" d="M52 79.17h456"/>
+<path class="cut" d="M72 219.57V216.04"/>
+<g transform="translate(72 216.34)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M85 151.98V142.64"/>
+<g transform="translate(85 145.51)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M98 148.43V143.04"/>
+<g transform="translate(98 146.33)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M137 202.50V201.35"/>
+<g transform="translate(137 202.05)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M150 157.83V154.29"/>
+<g transform="translate(150 157.06)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M163 169.24V159.02"/>
+<g transform="translate(163 164.57)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M202 176.17V175.48"/>
+<g transform="translate(202 175.67)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M215 175.44V169.88"/>
+<g transform="translate(215 170.63)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M228 179.45V172.44"/>
+<g transform="translate(228 179.04)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M267 149.39V148.36"/>
+<g transform="translate(267 148.88)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M280 186.50V178.99"/>
+<g transform="translate(280 184.46)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M293 195.28V189.50"/>
+<g transform="translate(293 192.05)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M332 122.53V120.44"/>
+<g transform="translate(332 121.66)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M345 199.45V192.84"/>
+<g transform="translate(345 199.12)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M358 194.62V180.66"/>
+<g transform="translate(358 187.61)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M397 97.72V96.30"/>
+<g transform="translate(397 96.52)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M410 206.27V200.16"/>
+<g transform="translate(410 204.82)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M423 199.81V195.06"/>
+<g transform="translate(423 198.89)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M462 69.41V67.75"/>
+<g transform="translate(462 68.54)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M475 221.15V215.31"/>
+<g transform="translate(475 216.84)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M488 211.49V199.74"/>
+<g transform="translate(488 207.52)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+</g>
+<g transform="translate(14 398)">
+<text x="85" y="276" text-anchor="middle">0</text>
+<text x="150" y="276" text-anchor="middle">5</text>
+<text x="215" y="276" text-anchor="middle">10</text>
+<text x="280" y="276" text-anchor="middle">15</text>
+<text x="345" y="276" text-anchor="middle">20</text>
+<text x="410" y="276" text-anchor="middle">25</text>
+<text x="475" y="276" text-anchor="middle">30</text>
+<text class="title" x="53" y="19">Time to first packet · p50 (ms)</text>
+<path class="grid" d="M52 250.00h456"/>
+<text x="42" y="255.00" text-anchor="end">0</text>
+<path class="grid" d="M52 198.75h456"/>
+<text x="42" y="203.75" text-anchor="end">10</text>
+<path class="grid" d="M52 147.50h456"/>
+<text x="42" y="152.50" text-anchor="end">20</text>
+<path class="grid" d="M52 96.25h456"/>
+<text x="42" y="101.25" text-anchor="end">30</text>
+<path class="grid" d="M52 45.00h456"/>
+<text x="42" y="50.00" text-anchor="end">40</text>
+<path class="period" d="M52 79.17h456"/>
+<path class="cut" d="M72 237.49V237.27"/>
+<g transform="translate(72 237.43)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M85 210.84V208.06"/>
+<g transform="translate(85 209.75)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M98 221.28V220.16"/>
+<g transform="translate(98 220.41)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M137 212.77V212.39"/>
+<g transform="translate(137 212.73)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M150 240.66V240.37"/>
+<g transform="translate(150 240.47)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M163 243.50V242.85"/>
+<g transform="translate(163 243.42)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M202 186.68V186.09"/>
+<g transform="translate(202 186.27)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M215 241.79V241.35"/>
+<g transform="translate(215 241.60)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M228 243.64V243.15"/>
+<g transform="translate(228 243.52)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M267 160.28V159.45"/>
+<g transform="translate(267 160.03)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M280 242.04V241.48"/>
+<g transform="translate(280 241.87)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M293 243.62V243.23"/>
+<g transform="translate(293 243.56)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M332 133.89V132.55"/>
+<g transform="translate(332 133.38)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M345 241.80V241.42"/>
+<g transform="translate(345 241.50)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M358 242.83V242.52"/>
+<g transform="translate(358 242.67)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M397 108.72V107.69"/>
+<g transform="translate(397 107.97)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M410 241.85V241.65"/>
+<g transform="translate(410 241.78)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M423 242.96V242.74"/>
+<g transform="translate(423 242.87)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M462 80.86V80.33"/>
+<g transform="translate(462 80.81)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M475 241.45V240.76"/>
+<g transform="translate(475 241.16)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M488 242.01V241.51"/>
+<g transform="translate(488 241.69)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+</g>
+<g transform="translate(538 398)">
+<text x="85" y="276" text-anchor="middle">0</text>
+<text x="150" y="276" text-anchor="middle">5</text>
+<text x="215" y="276" text-anchor="middle">10</text>
+<text x="280" y="276" text-anchor="middle">15</text>
+<text x="345" y="276" text-anchor="middle">20</text>
+<text x="410" y="276" text-anchor="middle">25</text>
+<text x="475" y="276" text-anchor="middle">30</text>
+<text class="title" x="53" y="19">Frame completion time · p99 (ms)</text>
+<path class="grid" d="M52 250.00h456"/>
+<text x="42" y="255.00" text-anchor="end">0</text>
+<path class="grid" d="M52 198.75h456"/>
+<text x="42" y="203.75" text-anchor="end">10</text>
+<path class="grid" d="M52 147.50h456"/>
+<text x="42" y="152.50" text-anchor="end">20</text>
+<path class="grid" d="M52 96.25h456"/>
+<text x="42" y="101.25" text-anchor="end">30</text>
+<path class="grid" d="M52 45.00h456"/>
+<text x="42" y="50.00" text-anchor="end">40</text>
+<path class="period" d="M52 79.17h456"/>
+<path class="cut" d="M72 222.51V219.07"/>
+<g transform="translate(72 219.71)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M85 156.73V152.76"/>
+<g transform="translate(85 155.21)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M98 158.61V154.35"/>
+<g transform="translate(98 157.63)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M137 197.44V195.82"/>
+<g transform="translate(137 196.13)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M150 134.50V132.29"/>
+<g transform="translate(150 133.82)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M163 158.67V133.78"/>
+<g transform="translate(163 138.48)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M202 169.45V167.33"/>
+<g transform="translate(202 168.32)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M215 135.70V126.98"/>
+<g transform="translate(215 133.63)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M228 132.56V126.22"/>
+<g transform="translate(228 131.93)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M267 143.31V140.37"/>
+<g transform="translate(267 141.83)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M280 132.49V120.97"/>
+<g transform="translate(280 126.58)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M293 123.79V115.77"/>
+<g transform="translate(293 118.18)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M332 115.46V112.88"/>
+<g transform="translate(332 113.94)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M345 114.45V105.26"/>
+<g transform="translate(345 107.66)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M358 99.60V88.88"/>
+<g transform="translate(358 90.71)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M397 90.72V88.46"/>
+<g transform="translate(397 90.28)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M410 94.27V86.94"/>
+<g transform="translate(410 91.90)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M423 68.32V63.70"/>
+<g transform="translate(423 67.33)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+<path class="cut" d="M462 61.60V59.21"/>
+<g transform="translate(462 59.92)" class="cut"><circle r="5"/></g>
+<path class="mtx1" d="M475 73.71V69.49"/>
+<g transform="translate(475 73.38)" class="mtx1"><rect x="-4" y="-4" width="8" height="8"/></g>
+<path class="mtx2" d="M488 59.10V46.06"/>
+<g transform="translate(488 51.74)" class="mtx2"><path d="M0 -5.5L5.5 0 0 5.5 -5.5 0Z"/></g>
+</g>
+<text x="540" y="718" text-anchor="middle">The x-axis shows the time between the first and last sends per frame (ms). At 0, the publisher sends packets back to back.</text>
+<text x="540" y="744" text-anchor="middle">Points show the median of 5 runs. Bars show the full range. Hollow points flag runs to review at this viewer count.</text>
+</svg>

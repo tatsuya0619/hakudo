@@ -1,0 +1,123 @@
+{
+  "started": "2026-12-31T16:07:26+0900",
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "binary_sha256": "e39320adff7c1420d9f0adce1723d656feb7898fae8faefe609047cdab82ebec",
+  "loader_sha256": "56d4c29412e9d6c0bc00082cc7268b3a27be6dad9a8dc82748261000ca485ef1",
+  "input_sha256": "3109ca070e2ebb6f337aac7daa6a8ad28d828d70d7e306f3ef3e9b155bcae579",
+  "source_sha256": "7bdb101acad0de401c129fa743a7d53da6072559eda76983961e7cff998f86a0",
+  "server_log_sha256": "14bcfc54460b5eb505dc1340e37376f08c39bad5ea18eee49470259275b67e9f",
+  "initial_rss": 2146304,
+  "initial_fds": 6,
+  "cycles": [
+    {
+      "cycle": 1,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2362959,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "dc479fb11eb95975626e1d3c04f67d72c7236dfeef6d9e7ae83e5ec2b70164ad"
+    },
+    {
+      "cycle": 2,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2290000,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "1f0fb61488cf43892b5c826d77f4e58a43b5d8b9f989a78269922186d781617b"
+    },
+    {
+      "cycle": 3,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2291750,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "4601ff46299a364f99a9f22215fa28f98f80a07c5ed101e7df978f4221dab80e"
+    },
+    {
+      "cycle": 4,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 11388834,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "62f5981e5118140ef76ddfd5515ab69e790f7a5d57102dc5ac93fd04e9b8c1ae"
+    },
+    {
+      "cycle": 5,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2247625,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "193bd99561be9ccdd0b94c116336f3c63fa13a78620f5931cdc257bca6e716d3"
+    },
+    {
+      "cycle": 6,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2266001,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "cd37d9ec9da4de2c7c8b9a6a49e734be3eba934ab625d703b079465dc230845d"
+    },
+    {
+      "cycle": 7,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2320084,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "5122a458da503de21c59212f7ec95eaa3909ec55dc81d985f2c7de83561e1b54"
+    },
+    {
+      "cycle": 8,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2252417,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "32aca560a391eae8dff4462be905aa561a7057e500613e40204d8145d55e7a82"
+    },
+    {
+      "cycle": 9,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2289001,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "af5074b1094d334f0c08c1f24e4f3a2446692c6fe38666e312e6ad2c897b5ed2"
+    },
+    {
+      "cycle": 10,
+      "idle_rss": 12959744,
+      "rss_after_5s": 12959744,
+      "fds": 6,
+      "packets_each": 15557,
+      "max_lag_ns": 2245334,
+      "bytes": 3110608,
+      "stream": 595664,
+      "traffic_sha256": "0db5b472dd39dad81d3393f9153a94fff9d9bcbc5a6030df6da9c6dd7ed66052"
+    }
+  ]
+}

@@ -1,0 +1,231 @@
+namespace hakudo
+
+test "resync removes whole frames across wrap and preserves control order and other readers" {
+    let l = Limits { packets: 4, queue_ns: 10 }
+    let b = Budget {}
+    let q = new_queue(l)
+    let other = new_queue(l)
+    let s = Session { stage: .Playing, until: 1000 }
+    let prev = test_packet(mut b, l)
+    enqueue(mut q, mut b, move prev, 0, 1)
+    advance(mut q, mut b, 18, 2)
+    let p = test_packet(mut b, l)
+    let first = retain_packet(mut b, p)
+    let last = retain_packet(mut b, p)
+    enqueue(mut other, mut b, move p, 2, 3)
+    enqueue(mut q, mut b, move first, 0, 3)
+    if make_packet(mut b, l, "reply", .Response, 0, 0, 0) is .Some(reply) {
+        enqueue(mut q, mut b, move reply, 0, 4)
+    } else { assert false }
+    enqueue(mut q, mut b, move last, 0, 5)
+    if make_packet(mut b, l, "rtcp", .Rtcp, 0, 0, 0) is .Some(report) {
+        enqueue(mut q, mut b, move report, 1, 6)
+    } else { assert false }
+    assert q.count == 4 && b.refs == 5
+    skip_frames(mut s, mut q, mut b, 13, 0)
+    assert s.recovering && s.stage is .Waiting
+    assert q.count == 2 && q.skipped == 2 && q.rtp == 1
+    assert q.bytes == 13 && oldest(q) == 4 && b.refs == 3 && b.queued == 3
+    advance(mut q, mut b, 5, 13)
+    assert q.rtcp == 0 && oldest(q) == 6
+    advance(mut q, mut b, 8, 13)
+    assert q.rtcp == 1 && q.count == 0 && q.sent == 31
+    assert b.refs == 1 && b.bodies == 1 && b.stream == packet_cost(14)
+    advance(mut other, mut b, 18, 13)
+    assert other.rtp == 1
+    close_queue(move q, mut b, 13)
+    close_queue(move other, mut b, 13)
+    assert b.total == 0 && b.refs == 0 && b.queued == 0
+}
+
+test "a started frame survives resync even at the boundary between two RTP blocks" {
+    let l = Limits { packets: 3 }
+    let b = Budget {}
+    let first = sample_rtp(11, 450, false, [124u8, 133, 128])
+    let last = sample_rtp(12, 450, true, [124u8, 69, 128, 17])
+    for n in [2u64, 12, 19, 20, 38] {
+        let s = Session { stage: .Playing, until: 1000 }
+        let q = new_queue(l)
+        for packet in [first.view_of(), last.view_of()] {
+            if make_packet(mut b, l, packet, .Rtp, 0x10203040, 450, (packet.len - 12).to_u16()) is .Some(p) {
+                enqueue(mut q, mut b, move p, 0, 1)
+            } else { assert false }
+        }
+        let next = test_packet(mut b, l)
+        enqueue(mut q, mut b, move next, 0, 2)
+        advance(mut q, mut b, n, 3)
+        skip_frames(mut s, mut q, mut b, 4, 0)
+        assert q.skipped == 1 && oldest(q) == 1 && q.sent == n && q.bytes - q.offset == 39 - n
+        advance(mut q, mut b, 39 - n, 5)
+        assert q.rtp == 2 && q.octets == 7 && q.count == 0 && !q.in_frame
+        close_queue(move q, mut b, 5)
+        assert b.refs == 0 && b.total == 0
+    }
+}
+
+test "the next complete IDR counts as a resume only after its final byte is written" {
+    let l = Limits { packets: 1, frame_bytes: 18, frame_slots: allocated_slots<Packet>(1), session_ns: 100 }
+    let b = Budget {}
+    let f = new_frame(l)
+    let p = test_packet(mut b, l)
+    f.packets.push(move p)
+    f.complete = true
+    f.bytes = 18
+    let q = new_queue(l)
+    let s = Session { stage: .Playing, until: 1000 }
+    skip_frames(mut s, mut q, mut b, 1, 1)
+    assert deliver(mut s, mut q, mut b, l, Publication { frame: 2 }, f, 2) == ""
+    assert q.count == 0 && q.skipped == 2 && s.recovering && wait_deadline(s, q, l) == 101
+    f.idr = true
+    assert deliver(mut s, mut q, mut b, l, Publication { frame: 3 }, f, 3) == ""
+    assert s.stage is .Playing && q.count == 1 && q.resumes == 0
+    skip_frames(mut s, mut q, mut b, 4, 0)
+    assert q.count == 0 && q.skipped == 3 && q.resumes == 0 && s.wait_at == 1
+    assert deliver(mut s, mut q, mut b, l, Publication { frame: 4 }, f, 5) == ""
+    advance(mut q, mut b, 17, 6)
+    assert q.resumes == 0
+    advance(mut q, mut b, 1, 7)
+    assert q.resumes == 1 && q.rtp == 1 && s.wait_at == 0 && !s.recovering
+    close_frame(move f, mut b)
+    close_queue(move q, mut b, 7)
+    assert b.total == 0 && b.queued == 0 && b.refs == 0
+}
+
+test "idle queue expiry drops untouched media only and never extends an old control deadline" {
+    provide { std.sys.Net.Live } {
+        let l = Limits { resync: true, packets: 2, queue_ns: 10, idr_ns: 1, session_ns: 100 }
+        let b = Budget {}
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        let p = Peer {
+            fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
+            session: Session { stage: .Playing, until: 1000 },
+        }
+        let video = test_packet(mut b, l)
+        enqueue(mut p.q, mut b, move video, 0, 1)
+        queue_reply(mut p, mut b, l, "reply", 4)
+        check_timeout(mut p, mut b, l, 11)
+        assert p.reason.is_empty() && p.q.skipped == 1 && p.q.count == 1 && deadline(p, l) == 14
+        assert p.session.recovering && p.session.wait_at == 11
+        check_timeout(mut p, mut b, l, 13)
+        assert p.reason.is_empty()
+        check_timeout(mut p, mut b, l, 14)
+        assert p.reason == "queue_timeout"
+        let Peer { fd, q, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+        close_queue(move q, mut b, 14)
+        assert b.total == 0 && b.refs == 0
+    }
+}
+
+test "control admission can shed a full media queue without resetting the recovery deadline" {
+    provide { std.sys.Net.Live } {
+        let l = Limits { resync: true, packets: 1, idr_ns: 2, session_ns: 100 }
+        let b = Budget {}
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        let p = Peer {
+            fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
+            session: Session { stage: .Playing, until: 1000 },
+        }
+        let video = test_packet(mut b, l)
+        enqueue(mut p.q, mut b, move video, 0, 1)
+        queue_reply(mut p, mut b, l, "reply", 4)
+        assert p.reason.is_empty() && p.q.bytes == 5 && p.q.skipped == 1 && b.stream == 0
+        advance(mut p.q, mut b, 5, 5)
+        skip_frames(mut p.session, mut p.q, mut b, 103, 1)
+        assert deadline(p, l) == 104
+        check_timeout(mut p, mut b, l, 104)
+        assert p.reason == "resync_timeout"
+        let Peer { fd, q, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+        close_queue(move q, mut b, 104)
+        assert b.total == 0 && b.refs == 0
+    }
+}
+
+test "a queued response does not displace a recovery IDR or reset its deadline" {
+    provide { std.sys.Net.Live, std.os.Libc } {
+        let l = Limits { resync: true, packets: 2, frame_bytes: 18, frame_slots: allocated_slots<Packet>(1),
+            queue_ns: 200, session_ns: 100 }
+        let b = Budget {}
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        let p = Peer {
+            fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
+            session: Session { stage: .Playing, until: 1000 },
+        }
+        let f = new_frame(l)
+        let packet = test_packet(mut b, l)
+        f.packets.push(move packet)
+        f.complete = true
+        f.idr = true
+        f.bytes = 18
+        p.q.credit_until = 1000
+        skip_frames(mut p.session, mut p.q, mut b, 1, 1)
+        queue_reply(mut p, mut b, l, "reply", 2)
+        assert !skip_offer(mut p, f, mut b, l, 3)
+        assert deliver(mut p.session, mut p.q, mut b, l, Publication { frame: 3 }, f, 3) == ""
+        assert p.q.resume_at == 1 && p.q.count == 2 && deadline(p, l) == 101
+        assert !skip_offer(mut p, f, mut b, l, 4)
+        assert p.q.resume_at == 0 && p.q.count == 1 && p.q.skipped == 2
+        assert deliver(mut p.session, mut p.q, mut b, l, Publication { frame: 4 }, f, 4) == ""
+        advance(mut p.q, mut b, 5, 5)
+        assert p.q.resumes == 0 && deadline(p, l) == 101
+        advance(mut p.q, mut b, 18, 6)
+        assert p.q.resumes == 1 && p.q.count == 0 && deadline(p, l) == 1000
+        let tail = test_packet(mut b, l)
+        enqueue(mut p.q, mut b, move tail, 0, 8)
+        p.q.probe_at = 18
+        assert deadline(p, l) == 18
+        after_writes(mut p, "source_end")
+        assert deadline(p, l) == 0
+        p.watch = .Write
+        assert deadline(p, l) == 208
+        let Peer { fd, q, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+        close_frame(move f, mut b)
+        close_queue(move q, mut b, 8)
+        assert b.total == 0 && b.refs == 0
+    }
+}
+
+test "give a writable partial frame just one turn before offering the next IDR" {
+    provide { std.sys.Net.Live, std.os.Libc } {
+        let l = Limits { resync: true, packets: 2, frame_bytes: 18, frame_slots: allocated_slots<Packet>(1) }
+        for ready in [true, false] {
+            let b = Budget {}
+            let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            let p = Peer {
+                fd: move fd, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
+                session: Session { stage: .Playing, until: 1000 }, writable: true, watch: .Both,
+            }
+            let old = test_packet(mut b, l)
+            enqueue(mut p.q, mut b, move old, 0, 1)
+            advance(mut p.q, mut b, 3, 2)
+            skip_frames(mut p.session, mut p.q, mut b, 3, 1)
+            let f = new_frame(l)
+            let packet = test_packet(mut b, l)
+            f.packets.push(move packet)
+            f.complete = true
+            f.idr = true
+            f.bytes = 18
+            let src = Source { path: Publication { frame: 3 } }
+            let work = 0u64
+            p.q.credit_until = 1000
+            assert !offer(mut p, src, f, mut b, l, 4, mut work)
+            assert p.q.skipped == 1 && p.q.offset == 3 && p.session.frame < 3
+            if ready { advance(mut p.q, mut b, 15, 5) }
+            assert offer(mut p, src, f, mut b, l, 6, mut work)
+            assert p.session.frame == 3 && p.q.count == 1 && !p.retry_idr
+            if ready {
+                advance(mut p.q, mut b, 18, 7)
+                assert p.q.rtp == 2 && p.q.resumes == 1 && p.q.skipped == 1
+            } else {
+                assert p.q.offset == 3 && p.q.resumes == 0 && p.q.skipped == 2
+            }
+            let Peer { fd, q, .. } = move p
+            std.sys.Net.close_quiet(move fd)
+            close_frame(move f, mut b)
+            close_queue(move q, mut b, 7)
+            assert b.total == 0 && b.refs == 0
+        }
+    }
+}

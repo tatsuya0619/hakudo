@@ -1,0 +1,209 @@
+{
+  "suite": "main",
+  "rounds": 5,
+  "flags": {
+    "mtx1-1-normal": [],
+    "cut-1-normal": [],
+    "resume-1-normal": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-1-normal": [],
+    "mtx1-10-normal": [],
+    "cut-10-normal": [],
+    "resume-10-normal": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-10-normal": [],
+    "mtx1-100-normal": [],
+    "cut-100-normal": [],
+    "resume-100-normal": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-100-normal": [],
+    "mtx1-250-normal": [],
+    "cut-250-normal": [],
+    "resume-250-normal": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-250-normal": [],
+    "mtx1-500-normal": [],
+    "cut-500-normal": [],
+    "resume-500-normal": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-500-normal": [],
+    "mtx1-1000-normal": [],
+    "cut-1000-normal": [],
+    "resume-1000-normal": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-1000-normal": [],
+    "mtx1-1000-slow": [],
+    "cut-1000-slow": [],
+    "resume-1000-slow": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-1000-slow": [],
+    "mtx1-1000-stop": [],
+    "cut-1000-stop": [],
+    "resume-1000-stop": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-1000-stop": [],
+    "mtx1-1000-slow-512": [
+      "--queue-packets",
+      "512"
+    ],
+    "cut-1000-slow-512": [
+      "--queue-packets",
+      "512"
+    ],
+    "resume-1000-slow-512": [
+      "--resync",
+      "1",
+      "--queue-packets",
+      "512"
+    ],
+    "mtx2-1000-slow-512": [
+      "--queue-packets",
+      "512"
+    ],
+    "mtx1-1000-stop-512": [
+      "--queue-packets",
+      "512"
+    ],
+    "cut-1000-stop-512": [
+      "--queue-packets",
+      "512"
+    ],
+    "resume-1000-stop-512": [
+      "--resync",
+      "1",
+      "--queue-packets",
+      "512"
+    ],
+    "mtx2-1000-stop-512": [
+      "--queue-packets",
+      "512"
+    ],
+    "mtx1-100-reconnect": [],
+    "cut-100-reconnect": [],
+    "resume-100-reconnect": [
+      "--resync",
+      "1"
+    ],
+    "mtx2-100-reconnect": []
+  },
+  "start": "2026-12-31T16:34:33+0900",
+  "host": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "cores": 14,
+  "fd_limit": 1048575,
+  "load_average": [
+    2.7470703125,
+    2.6865234375,
+    2.62841796875
+  ],
+  "python": "3.14.6",
+  "go": "go version go1.27.4 darwin/arm64",
+  "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "blood": "blood 0.0.26 (#26b18274, store vintage #33f2e756)",
+  "clock": {
+    "mach_timebase": [
+      125,
+      3
+    ],
+    "ns_numer": 125,
+    "ns_denom": 3,
+    "raw_delta": 723286,
+    "process_time_ns": 30120000
+  },
+  "binary_sha256": {
+    "myaku": "e39320adff7c1420d9f0adce1723d656feb7898fae8faefe609047cdab82ebec",
+    "mediamtx": "6bb0fd294f2b7b22a820771ab9c92918fdcc7bd8341b7adcc84fa613f211ca28"
+  },
+  "loader_sha256": "b0c10d0df7ca260bda7e8daed118a72de85232136904b081a2197d1fbf3a5ad2",
+  "source_sha256": {
+    "experiments/phase1/rtsp-only.yml": "0aedf38f6ea23714286fdcac633ba7205ffbebab89dea406bd301318883f56c1",
+    "experiments/phase1/rtsp-probe.py": "defbcde2f612b90aed2ab186842b3a40f2b34c6a5f72bc2859d74f3031fd5d15",
+    "experiments/phase2/direct.go": "35f7dee0bf2e9959cb2b5cb0f8b6d9e3bdda533d0f131753d1bba503e639157c",
+    "experiments/phase2/fixture.py": "5eb11ee5a7f238f8cd7835c4d74ef2fbf4428ee87921ebe1d814dae0a6e797a8",
+    "experiments/phase2/go.mod": "a64c9c536b001fe2ae935275de8a1e0b1895e96cdb794352ee721a499b70e47f",
+    "experiments/phase2/macos.py": "3d23a5526fe1bf5db9035d66cdc8a7bf316565298b243db83e5af013bcdd3e0a",
+    "experiments/phase2/main.go": "4fddfffd288de732c312d9feed2f03eb9e7d1a0e1ea2197e9e1dcf12a9874334",
+    "experiments/phase2/reader.go": "9f86e412334f963edaa6d6044e53b61ce7bc52d2ab2048212bedaca4eed2daa0",
+    "experiments/phase2/report.py": "fc7c87de2e0f370cc0459b8d5f5686e9e6d84f839c099559a4c4883700eca921",
+    "experiments/phase2/rtsp.go": "76e3d50dc265329f1a1ce5788b563ccfb90cd64e45a8794b8a6a9220b2cae9ef",
+    "experiments/phase2/run.py": "ab519c3422d27b1187ba0cc802a41b5c75d839191aa64fd0511c1dd630b483e0",
+    "experiments/phase2/stream.go": "8630313cfc75cfd0e8477381b9d362d6ad999af5886becfbae3b1b257a439147",
+    "experiments/phase3/host.py": "7076930fb8cd45c9c9ade77e6e9757b5e658ac2db437cdead50c8d04928bce51",
+    "experiments/phase3/load.py": "3084cf8039c14dfbeb33aa50c91459ea2e10b958a0eb2f7a8441b1e7a97a931a",
+    "experiments/phase4/cases.py": "097aab49ce6e492583be3730103b9f42390e50e9979d33b44dd3211db3606f4e",
+    "experiments/phase4/measure.py": "43cacf0101d03525ac0fd0ba52ae7c73456d19ed7a315333ca228c10c6e21039",
+    "experiments/phase4/sessions.py": "4b97c78a5ac87e1d3936ce94e7df53c04bb81939765ac0c643b808f590ea1f4b"
+  },
+  "input": {
+    "ffmpeg": [
+      "ffmpeg",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=1280x720:rate=30",
+      "-frames:v",
+      "720",
+      "-an",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-preset",
+      "veryfast",
+      "-b:v",
+      "2M",
+      "-maxrate",
+      "2M",
+      "-bufsize",
+      "2M",
+      "-g",
+      "60",
+      "-bf",
+      "0",
+      "-sc_threshold",
+      "0",
+      "-x264-params",
+      "slices=1:open-gop=0",
+      "-f",
+      "rtsp",
+      "-rtsp_transport",
+      "tcp",
+      "-pkt_size",
+      "1200"
+    ],
+    "size": "1280x720",
+    "fps": 30,
+    "frames": 720,
+    "gop": 60,
+    "sdp_bytes": 314,
+    "rtp_packets": 5485,
+    "rtp_bytes": 6161996,
+    "rtp_bps": 2053998.6666666667,
+    "max_rtp_bytes": 1200,
+    "max_rtcp_bytes": 28,
+    "max_frame_bytes": 30694,
+    "max_frame_packets": 26,
+    "max_idr_bytes": 30694,
+    "max_idr_packets": 26,
+    "normalized_sha256": "3109ca070e2ebb6f337aac7daa6a8ad28d828d70d7e306f3ef3e9b155bcae579"
+  },
+  "sdp_sha256": "b4d526c0bb661cc8fc5897a78797f047202b793dc8db852aa92985ffc0a9a27e"
+}

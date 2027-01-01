@@ -1,0 +1,82 @@
+{
+  "cut": {
+    "binary_sha256": "e39320adff7c1420d9f0adce1723d656feb7898fae8faefe609047cdab82ebec",
+    "context_switches": 3463,
+    "elapsed_ms": 19999.918625,
+    "kernel_leaf_samples": {
+      "kevent64": 3708,
+      "mach_absolute_time": 9,
+      "writev": 710
+    },
+    "malloc_allocated": "10.0M",
+    "malloc_resident": "10.6M",
+    "received": 4528000,
+    "server": "cut",
+    "system_ms": 2882.208583333333,
+    "unix_syscalls": 615852,
+    "user_ms": 402.41225,
+    "writable_resident": "11.3M"
+  },
+  "mtx1": {
+    "binary_sha256": "6bb0fd294f2b7b22a820771ab9c92918fdcc7bd8341b7adcc84fa613f211ca28",
+    "context_switches": 48697,
+    "elapsed_ms": 19999.989917,
+    "kernel_leaf_samples": {
+      "__psynch_cvwait": 12973,
+      "__semwait_signal": 3839,
+      "kevent": 5319,
+      "mach_absolute_time": 222,
+      "read": 4213,
+      "write": 2278
+    },
+    "malloc_allocated": "72K",
+    "malloc_resident": "512K",
+    "received": 4528000,
+    "server": "mtx1",
+    "system_ms": 8702.245083333333,
+    "unix_syscalls": 4580884,
+    "user_ms": 3003.7990833333333,
+    "writable_resident": "105.6M"
+  },
+  "mtx2": {
+    "binary_sha256": "6bb0fd294f2b7b22a820771ab9c92918fdcc7bd8341b7adcc84fa613f211ca28",
+    "context_switches": 277230,
+    "elapsed_ms": 20001.929416,
+    "kernel_leaf_samples": {
+      "__psynch_cvsignal": 13,
+      "__psynch_cvwait": 24054,
+      "__semwait_signal": 3333,
+      "kevent": 5096,
+      "mach_absolute_time": 250,
+      "read": 3743,
+      "write": 3862
+    },
+    "malloc_allocated": "72K",
+    "malloc_resident": "512K",
+    "received": 4528000,
+    "server": "mtx2",
+    "system_ms": 17918.00870833333,
+    "unix_syscalls": 4904148,
+    "user_ms": 3861.0843333333332,
+    "writable_resident": "106.1M"
+  },
+  "resume": {
+    "binary_sha256": "e39320adff7c1420d9f0adce1723d656feb7898fae8faefe609047cdab82ebec",
+    "context_switches": 3358,
+    "elapsed_ms": 19999.986209,
+    "kernel_leaf_samples": {
+      "getsockopt": 8,
+      "kevent64": 3691,
+      "mach_absolute_time": 12,
+      "writev": 720
+    },
+    "malloc_allocated": "10.0M",
+    "malloc_resident": "10.6M",
+    "received": 4528000,
+    "server": "resume",
+    "system_ms": 2975.076958333333,
+    "unix_syscalls": 687909,
+    "user_ms": 423.26041666666663,
+    "writable_resident": "11.3M"
+  }
+}

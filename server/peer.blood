@@ -1,0 +1,194 @@
+namespace hakudo
+
+@derive(Copy, Eq)
+priv enum Watch { Read, Both, Write }
+
+priv linear struct Peer {
+    fd: std.os.Fd,
+    token: u64,
+    port: u16,
+    session: Session,
+    rx: Input,
+    q: Queue,
+    readable: bool = false,
+    writable: bool = false,
+    retry_idr: bool = false,
+    watch: Watch = .Read,
+    drain: bool = false,
+    reason: str = "",
+    status: u64 = 0,
+    received: u64 = 0,
+    reports: u64 = 0,
+}
+
+priv fn terminate(mut p: Peer, reason: str) {
+    p.reason = reason.clone()
+    p.drain = false
+}
+
+priv fn after_writes(mut p: Peer, reason: str) {
+    p.reason = reason.clone()
+    p.drain = true
+}
+
+priv fn queue_reply(mut p: Peer, mut b: Budget, l: Limits, reply: str, now: u64) {
+    let reason = queue_limit(p.q, l, reply.len(), now)
+    if p.q.probe_at != 0 || (!reason.is_empty() && l.resync && is_reader(p.session)) {
+        skip_frames(mut p.session, mut p.q, mut b, now, 0)
+        reason = queue_limit(p.q, l, reply.len(), now)
+    }
+    if !reason.is_empty() { terminate(mut p, reason); return }
+    let .Some(r) = make_packet(mut b, l, reply, .Response, 0, 0, 0) else {
+        terminate(mut p, "process_limit")
+        return
+    }
+    enqueue(mut p.q, mut b, move r, 0, now)
+}
+
+priv fn handle_request(mut p: Peer, mut src: Source, mut b: Budget, l: Limits, head: Request,
+    size: u64, now: u64) needs { std.sys.Random } {
+    let status = transition(mut p.session, mut src.path, p.token, head, p.rx.bytes.view_of()[p.rx.header..size])
+    p.status = status
+    let reply = response(head, status, p.session, src.path, l)
+    queue_reply(mut p, mut b, l, reply, now)
+    if !p.reason.is_empty() { return }
+    if status != 200 { after_writes(mut p, "rtsp_error"); return }
+    if head.method == "TEARDOWN" { after_writes(mut p, "teardown"); return }
+    if is_source(p.session) {
+        if head.method == "ANNOUNCE" || head.method == "RECORD" { p.session.until = now + l.publisher_ns }
+    } else {
+        p.session.until = now + l.session_ns
+    }
+    if head.method == "RECORD" || head.method == "PLAY" {
+        p.session.report_at = now + l.report_ns
+    }
+}
+
+priv fn receive(mut p: Peer) needs { std.sys.Net } {
+    p.readable = false
+    let room = p.rx.bytes.cap() - p.rx.bytes.len()
+    if room == 0 { return }
+    match (try std.sys.Net.recv_upto(p.fd, mut p.rx.bytes, room)) {
+        .Ok(0) => after_writes(mut p, "eof"),
+        .Ok(n) => p.received += n,
+        .Err(e) => if !(e.kind is .WouldBlock) { terminate(mut p, "read_error") },
+    }
+}
+
+priv fn read_turn(mut p: Peer, mut src: Source, mut frame: Frame, mut b: Budget, l: Limits, now: u64)
+    -> u64 needs { std.sys.Net, std.sys.Random } {
+    if p.readable && p.rx.bytes.is_empty() { receive(mut p) }
+    for _i in 0u64..16 {
+        if !p.reason.is_empty() || frame.complete && is_source(p.session) { break }
+        if p.rx.bytes.is_empty() { break }
+        if p.rx.since == 0 { p.rx.since = now }
+        let source = p.session.stage is .Recording
+        let m = message(mut p.rx, l, p.session.rtp, p.session.rtcp, source, source || is_reader(p.session))
+        match m {
+            .Need => {
+                if !more_space(mut p.rx, mut b, l) { terminate(mut p, "process_limit"); break }
+                if !p.readable { break }
+                receive(mut p)
+            },
+            .Reject { reason } => {
+                if reason == "header_length" {
+                    let head = parse_request(p.rx.bytes.view_of()[..l.header_bytes])
+                    let reply = response(head, 400, p.session, src.path, l)
+                    queue_reply(mut p, mut b, l, reply, now)
+                    if p.reason.is_empty() { p.status = 400; after_writes(mut p, reason) }
+                } else { terminate(mut p, reason) }
+            },
+            .Request { head, size } => {
+                handle_request(mut p, mut src, mut b, l, head, size, now)
+                consumed(mut p.rx, size, now)
+            },
+            .Block { channel, size } => {
+                let reason = if channel == p.session.rtp {
+                    p.session.until = now + l.publisher_ns
+                    match ingest(mut src, mut frame, mut b, l, p.rx.bytes.view_of()[4..size], now) {
+                        .Done => "",
+                        .Pressure(cost) => return cost,
+                        .Invalid(reason) => reason,
+                    }
+                } else {
+                    p.reports += 1
+                    if !source { p.session.until = now + l.session_ns }
+                    report_received(mut src, mut p.session, p.rx.bytes.view_of()[4..size], now)
+                }
+                if !reason.is_empty() { terminate(mut p, reason) }
+                consumed(mut p.rx, size, now)
+            },
+        }
+        if _i == 15 && !p.rx.bytes.is_empty() { p.readable = true }
+    }
+    if frame.complete && is_source(p.session) && !p.rx.bytes.is_empty() { p.readable = true }
+    0
+}
+
+priv fn write_turn(mut p: Peer, mut poll: std.sys.Poller, mut b: Budget, l: Limits, batch: [u8], now: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    if !p.reason.is_empty() && !p.drain { return }
+    // If a writable socket cannot fit a frame, watch for reads and retry before the deadline.
+    if p.q.probe_at != 0 && !p.drain {
+        if now < p.q.probe_at { return }
+        if !send_room(p.fd, mut p.q, 0) {
+            p.q.probe_at = now + PROBE_INTERVAL
+            return
+        }
+        p.q.probe_at = 0
+    }
+    if p.q.count > 0 && (p.watch is .Read || p.writable) {
+        p.writable = false
+        let err = flush(p.fd, mut p.q, mut b, l, batch)
+        if l.resync && err == "queue_timeout" {
+            expire_queue(mut p, mut b, l, std.sys.Clock.now())
+            if !p.reason.is_empty() { return }
+        } else if !err.is_empty() { terminate(mut p, err); return }
+    }
+    if p.drain && p.q.count == 0 { return }
+    let want: Watch = if p.drain { .Write } else if p.q.count > 0 { .Both } else { .Read }
+    if want == p.watch { return }
+    let flags = match want {
+        .Read => std.sys.Interest.of(.Readable),
+        .Write => std.sys.Interest.of(.Writable),
+        .Both => std.sys.Interest.of(.Readable).with(.Writable),
+    }
+    let result = try std.sys.Poll.modify_fd(mut poll, p.fd.borrow(), std.sys.Token { raw: p.token }, flags)
+    if result.is_err() { terminate(mut p, "poll_modify"); return }
+    p.watch = want
+}
+
+priv fn check_timeout(mut p: Peer, mut b: Budget, l: Limits, now: u64) {
+    expire_queue(mut p, mut b, l, now)
+    if !p.reason.is_empty() { return }
+    if p.rx.since != 0 && now >= p.rx.since + l.request_ns { terminate(mut p, "request_timeout"); return }
+    if p.session.wait_at != 0 || p.q.resume_at != 0 {
+        let at = wait_deadline(p.session, p.q, l)
+        if now >= at && at < p.session.until {
+            terminate(mut p, if p.session.recovering || p.q.resume_at != 0 { "resync_timeout" } else { "idr_timeout" })
+            return
+        }
+    }
+    if now >= p.session.until {
+        let reason = if is_source(p.session) { "publisher_timeout" }
+            else if p.session.stage is .Idle { "request_timeout" }
+            else { "session_timeout" }
+        terminate(mut p, reason)
+    }
+}
+
+priv fn deadline(p: Peer, l: Limits) -> u64 {
+    if p.drain {
+        // If the publisher closed first, process the peer again before watching for writes.
+        if p.watch is .Read || p.q.count == 0 { return 0 }
+        return oldest(p.q) + l.queue_ns
+    }
+    if p.readable { return 0 }
+    let at = p.session.until
+    if p.rx.since != 0 { at = std.num.min(at, p.rx.since + l.request_ns) }
+    if p.q.probe_at != 0 { at = std.num.min(at, p.q.probe_at) }
+    at = std.num.min(at, wait_deadline(p.session, p.q, l))
+    if p.q.count == 0 && p.session.report_at != 0 { at = std.num.min(at, p.session.report_at) }
+    if p.q.count > 0 { at = std.num.min(at, oldest(p.q) + l.queue_ns) }
+    at
+}

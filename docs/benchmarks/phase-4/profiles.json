@@ -1,0 +1,138 @@
+{
+  "batch": {
+    "binary_sha256": "7080cca2fdf897a93ca4d03c92eb43a61bd597c4c30b60347b93f509b2ef9a0f",
+    "context_switches": 4550,
+    "elapsed_ms": 19999.96475,
+    "kernel_leaf_samples": {
+      "kevent64": 3704,
+      "mach_absolute_time": 10,
+      "writev": 730
+    },
+    "malloc_allocated": "27.1M",
+    "malloc_resident": "28.9M",
+    "received": 4528000,
+    "server": "cut",
+    "system_ms": 2992.624875,
+    "unix_syscalls": 608890,
+    "user_ms": 344.741625,
+    "writable_resident": "29.5M"
+  },
+  "cut": {
+    "binary_sha256": "59afefb7065deed27e48cfe68f5f2b499c1ad7d85adbaaf17e8ddad277373033",
+    "context_switches": 4219,
+    "elapsed_ms": 19999.997334,
+    "kernel_leaf_samples": {
+      "kevent64": 3682,
+      "mach_absolute_time": 11,
+      "writev": 742
+    },
+    "malloc_allocated": "10.0M",
+    "malloc_resident": "10.6M",
+    "received": 4528000,
+    "server": "cut",
+    "system_ms": 2987.429458333333,
+    "unix_syscalls": 615887,
+    "user_ms": 413.182375,
+    "writable_resident": "11.3M"
+  },
+  "input": {
+    "binary_sha256": "d7ce621c013c198dd96f2f8d9d35293bbba6991bf315d564db11aac96ab37bf0",
+    "context_switches": 4195,
+    "elapsed_ms": 19999.891667,
+    "kernel_leaf_samples": {
+      "kevent64": 3706,
+      "mach_absolute_time": 10,
+      "writev": 722
+    },
+    "malloc_allocated": "10.0M",
+    "malloc_resident": "10.6M",
+    "received": 4528000,
+    "server": "cut",
+    "system_ms": 2945.34975,
+    "unix_syscalls": 615926,
+    "user_ms": 388.21466666666663,
+    "writable_resident": "11.2M"
+  },
+  "mtx1": {
+    "binary_sha256": "6bb0fd294f2b7b22a820771ab9c92918fdcc7bd8341b7adcc84fa613f211ca28",
+    "context_switches": 49535,
+    "elapsed_ms": 19999.934166,
+    "kernel_leaf_samples": {
+      "__psynch_cvwait": 19196,
+      "__semwait_signal": 3832,
+      "kevent": 5303,
+      "mach_absolute_time": 223,
+      "read": 4207,
+      "write": 2306
+    },
+    "malloc_allocated": "72K",
+    "malloc_resident": "512K",
+    "received": 4528000,
+    "server": "mtx1",
+    "system_ms": 8636.899041666666,
+    "unix_syscalls": 4582772,
+    "user_ms": 2974.025208333333,
+    "writable_resident": "106.9M"
+  },
+  "mtx2": {
+    "binary_sha256": "6bb0fd294f2b7b22a820771ab9c92918fdcc7bd8341b7adcc84fa613f211ca28",
+    "context_switches": 266405,
+    "elapsed_ms": 19999.90025,
+    "kernel_leaf_samples": {
+      "__commpage_gettimeofday_internal": 5,
+      "__psynch_cvsignal": 13,
+      "__psynch_cvwait": 24072,
+      "__semwait_signal": 3368,
+      "kevent": 5208,
+      "mach_absolute_time": 246,
+      "read": 3810,
+      "write": 3970
+    },
+    "malloc_allocated": "72K",
+    "malloc_resident": "512K",
+    "received": 4528000,
+    "server": "mtx2",
+    "system_ms": 17893.689749999998,
+    "unix_syscalls": 4889902,
+    "user_ms": 3859.0073749999997,
+    "writable_resident": "111.3M"
+  },
+  "phase3": {
+    "binary_sha256": "71ca1aa7b1f2bf4b5c8b7363af9cd7fdc6da9547058fc91d472488a37373e0ab",
+    "context_switches": 8837,
+    "elapsed_ms": 19999.927792,
+    "kernel_leaf_samples": {
+      "kevent64": 1920,
+      "mach_absolute_time": 20,
+      "mach_timebase_info": 11,
+      "writev": 2338
+    },
+    "malloc_allocated": "27.0M",
+    "malloc_resident": "28.9M",
+    "received": 4528000,
+    "server": "cut",
+    "system_ms": 8737.218958333333,
+    "unix_syscalls": 4535842,
+    "user_ms": 613.1429583333334,
+    "writable_resident": "29.5M"
+  },
+  "resume": {
+    "binary_sha256": "59afefb7065deed27e48cfe68f5f2b499c1ad7d85adbaaf17e8ddad277373033",
+    "context_switches": 3628,
+    "elapsed_ms": 19999.931209,
+    "kernel_leaf_samples": {
+      "getsockopt": 10,
+      "kevent64": 3749,
+      "mach_absolute_time": 14,
+      "writev": 693
+    },
+    "malloc_allocated": "10.0M",
+    "malloc_resident": "10.6M",
+    "received": 4528000,
+    "server": "resume",
+    "system_ms": 2854.88625,
+    "unix_syscalls": 687924,
+    "user_ms": 408.7775833333333,
+    "writable_resident": "11.2M"
+  }
+}

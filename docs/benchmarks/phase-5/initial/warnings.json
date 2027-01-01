@@ -1,0 +1,27 @@
+[
+  {
+    "case": "mtx2-1000-normal",
+    "rep": 4,
+    "started": "2026-12-31T17:41:49+0900",
+    "reported_drops": 128039,
+    "warm_missing": 129039,
+    "measured_missing": 0,
+    "warnings": 1468,
+    "last_warning_within_seconds_of_start": 4,
+    "by_second_jst": {
+      "2026/12/31 17:41:51": {
+        "messages": 997,
+        "reported_drops": 121244
+      },
+      "2026/12/31 17:41:52": {
+        "messages": 471,
+        "reported_drops": 6795
+      }
+    },
+    "readers_with_warnings": 1000,
+    "reader_drops_min": 66,
+    "reader_drops_median": 133.0,
+    "reader_drops_max": 204,
+    "server_log_sha256": "913492eb97371ad42ba6f858ff82bc2d7a4543846086f3a15366209135c09b3f"
+  }
+]

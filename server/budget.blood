@@ -1,0 +1,60 @@
+namespace hakudo
+
+priv const CONTROL_RESERVE: u64 = 2 * 1024 * 1024
+
+// Blood 0.0.26 rounds small Vec.with_capacity allocations up to a size class.
+priv fn allocated_slots<T: ?Discard>(requested: u64) -> u64 {
+    let empty = Vec.with_capacity<T>(requested)
+    let slots = empty.cap()
+    Vec.drain_with(move empty) { move _ => assert false }
+    slots
+}
+
+@derive(Copy)
+priv struct Budget {
+    total: u64 = 0,
+    stream: u64 = 0,
+    peak: u64 = 0,
+    peak_stream: u64 = 0,
+    refs: u64 = 0,
+    bodies: u64 = 0,
+    queued: u64 = 0,
+}
+
+priv fn fits(b: Budget, l: Limits, bytes: u64, media: bool) -> bool {
+    bytes <= l.process_bytes - b.total && (!media || bytes <= l.stream_bytes - b.stream)
+}
+
+priv fn reserve(mut b: Budget, l: Limits, bytes: u64, media: bool) -> bool {
+    if !fits(b, l, bytes, media) { return false }
+    b.total += bytes
+    b.peak = std.num.max(b.peak, b.total)
+    if media {
+        b.stream += bytes
+        b.peak_stream = std.num.max(b.peak_stream, b.stream)
+    }
+    true
+}
+
+priv fn refund(mut b: Budget, bytes: u64, media: bool) {
+    b.total -= bytes
+    if media { b.stream -= bytes }
+}
+
+priv fn packet_cost(cap: u64) -> u64 {
+    cap + std.mem.size_of<std.bytes.Bytes>() + std.num.max(std.mem.align_of<std.bytes.Bytes>(), 8)
+}
+
+test "stream and process budgets reject before allocation" {
+    let l = Limits { process_bytes: 100, stream_bytes: 60 }
+    let b = Budget {}
+    assert reserve(mut b, l, 59, true)
+    assert reserve(mut b, l, 1, true)
+    assert !reserve(mut b, l, 1, true)
+    assert reserve(mut b, l, 40, false)
+    assert !reserve(mut b, l, 1, false)
+    refund(mut b, 60, true)
+    refund(mut b, 40, false)
+    assert b.total == 0 && b.stream == 0
+    assert b.peak == 100 && b.peak_stream == 60
+}

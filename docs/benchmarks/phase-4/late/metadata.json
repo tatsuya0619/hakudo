@@ -1,0 +1,755 @@
+{
+  "servers": [
+    "mtx1",
+    "cut",
+    "resume",
+    "mtx2",
+    "snd64",
+    "snd256"
+  ],
+  "modes": [
+    "stop"
+  ],
+  "source_sha256": {
+    "recovery.py": "bed79525569c1f29745e7861f0df4a66067308cc5486526668ba336016ebc785",
+    "viewers.go": "d0e4e9bb2bcd19a548a66138d0ecdb2c393539447a012031e5b372fd975f9847",
+    "wire.py": "cbceb02589d4c513649486bc2b567db94c76b535d2d12b8928f4323073d756b3"
+  },
+  "start": "2026-12-30T18:39:01+0900",
+  "input_sha256": "3109ca070e2ebb6f337aac7daa6a8ad28d828d70d7e306f3ef3e9b155bcae579",
+  "sdp_sha256": "b4d526c0bb661cc8fc5897a78797f047202b793dc8db852aa92985ffc0a9a27e",
+  "binary_sha256": {
+    "myaku": "59afefb7065deed27e48cfe68f5f2b499c1ad7d85adbaaf17e8ddad277373033",
+    "mediamtx": "6bb0fd294f2b7b22a820771ab9c92918fdcc7bd8341b7adcc84fa613f211ca28"
+  },
+  "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "viewers_sha256": "2b855f7a8ec3048c4bb0383af3e7c5f74803fc88d7239419d1e8306792b4a286",
+  "reference_sha256": "281335f631d2482d6513606c52e56644f427daeb08a5f934d8e1c9b07520297f",
+  "retry_seconds": 0.1,
+  "resume_after": 20.5,
+  "attempt_limit": 1,
+  "rounds": 5,
+  "live": 5,
+  "rows": [
+    {
+      "rep": 1,
+      "server": "mtx1",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 15.06928565525221,
+      "send_lag_ms": 10.091000003740191,
+      "resume_host_pct": [
+        32.64705882352941,
+        15.192582025677604,
+        18.23486506199854,
+        18.669527896995707
+      ]
+    },
+    {
+      "rep": 1,
+      "server": "cut",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.972276789419805,
+      "send_lag_ms": 10.982792009599507,
+      "resume_host_pct": [
+        29.166666666666668,
+        12.203876525484565,
+        16.823785351704135,
+        16.485112563543936
+      ]
+    },
+    {
+      "rep": 1,
+      "server": "resume",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.952072610548454,
+      "send_lag_ms": 12.230292020831257,
+      "resume_host_pct": [
+        27.306002928257687,
+        12.39193083573487,
+        16.032210834553442,
+        16.870944484498917
+      ]
+    },
+    {
+      "rep": 1,
+      "server": "mtx2",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 25.367595770207306,
+      "send_lag_ms": 10.93912500073202,
+      "resume_host_pct": [
+        41.95906432748538,
+        30.265095729013254,
+        35.76642335766423,
+        32.02952029520295
+      ]
+    },
+    {
+      "rep": 1,
+      "server": "snd64",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.820485861324775,
+      "send_lag_ms": 10.895833029643143,
+      "resume_host_pct": [
+        26.579520697167755,
+        13.299418604651162,
+        16.5821868211441,
+        16.89630166787527
+      ]
+    },
+    {
+      "rep": 1,
+      "server": "snd256",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 15.331174402834288,
+      "send_lag_ms": 12.114333357505558,
+      "resume_host_pct": [
+        29.688631426502536,
+        12.5,
+        15.306859205776174,
+        16.921954777534648
+      ]
+    },
+    {
+      "rep": 2,
+      "server": "snd256",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 14.288879656557263,
+      "send_lag_ms": 10.831666993908584,
+      "resume_host_pct": [
+        29.985443959243085,
+        12.145454545454545,
+        15.72463768115942,
+        16.460305899490166
+      ]
+    },
+    {
+      "rep": 2,
+      "server": "snd64",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.967145904318679,
+      "send_lag_ms": 12.474958695626981,
+      "resume_host_pct": [
+        25.797101449275363,
+        12.753623188405797,
+        16.037735849056602,
+        18.526622902990518
+      ]
+    },
+    {
+      "rep": 2,
+      "server": "mtx2",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 24.883506794274393,
+      "send_lag_ms": 12.636083665224618,
+      "resume_host_pct": [
+        39.49889462048637,
+        31.021897810218977,
+        30.527086383601755,
+        29.013254786450663
+      ]
+    },
+    {
+      "rep": 2,
+      "server": "resume",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.661141702869477,
+      "send_lag_ms": 10.845416654287732,
+      "resume_host_pct": [
+        27.10007304601899,
+        12.455003599712024,
+        15.211062590975255,
+        16.90856313497823
+      ]
+    },
+    {
+      "rep": 2,
+      "server": "cut",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 14.003655294638902,
+      "send_lag_ms": 13.075416011268715,
+      "resume_host_pct": [
+        29.801324503311257,
+        12.508986340762041,
+        16.533720087019578,
+        18.06876371616679
+      ]
+    },
+    {
+      "rep": 2,
+      "server": "mtx1",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 14.801851953921622,
+      "send_lag_ms": 12.94216699898243,
+      "resume_host_pct": [
+        31.0192023633678,
+        16.869192280200142,
+        22.45639534883721,
+        17.689530685920577
+      ]
+    },
+    {
+      "rep": 3,
+      "server": "mtx1",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 15.334987593052109,
+      "send_lag_ms": 10.118875012267381,
+      "resume_host_pct": [
+        31.848064280496715,
+        17.706821480406386,
+        19.956927494615936,
+        22.4326292789512
+      ]
+    },
+    {
+      "rep": 3,
+      "server": "cut",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 14.6668880954358,
+      "send_lag_ms": 10.63045834501608,
+      "resume_host_pct": [
+        34.57602339181287,
+        12.671976828385228,
+        16.7270094134685,
+        16.448326055312954
+      ]
+    },
+    {
+      "rep": 3,
+      "server": "resume",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.563918096292197,
+      "send_lag_ms": 11.557999670426256,
+      "resume_host_pct": [
+        26.661849710982658,
+        11.73913043478261,
+        15.412710007304602,
+        16.414686825053995
+      ]
+    },
+    {
+      "rep": 3,
+      "server": "mtx2",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 25.424816540640084,
+      "send_lag_ms": 10.354916012147442,
+      "resume_host_pct": [
+        46.34686346863469,
+        26.35431918008785,
+        29.992684711046085,
+        29.062957540263543
+      ]
+    },
+    {
+      "rep": 3,
+      "server": "snd64",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.728583686235433,
+      "send_lag_ms": 10.258708694404817,
+      "resume_host_pct": [
+        25.52881108679796,
+        12.008733624454148,
+        17.932031814895154,
+        16.485112563543936
+      ]
+    },
+    {
+      "rep": 3,
+      "server": "snd256",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.362307607130994,
+      "send_lag_ms": 11.973124992799455,
+      "resume_host_pct": [
+        29.44606413994169,
+        11.65821868211441,
+        15.892597968069666,
+        16.618287373004353
+      ]
+    },
+    {
+      "rep": 4,
+      "server": "snd256",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.465795882222714,
+      "send_lag_ms": 11.693334009031275,
+      "resume_host_pct": [
+        29.325513196480937,
+        11.81159420289855,
+        15.07647487254188,
+        17.004341534008685
+      ]
+    },
+    {
+      "rep": 4,
+      "server": "snd64",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.20718178548704,
+      "send_lag_ms": 10.846541697780765,
+      "resume_host_pct": [
+        25.87463556851312,
+        11.722141823444284,
+        16.16678858814923,
+        16.0431654676259
+      ]
+    },
+    {
+      "rep": 4,
+      "server": "mtx2",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 25.117888333937888,
+      "send_lag_ms": 10.709250025684014,
+      "resume_host_pct": [
+        41.04258443465492,
+        26.35431918008785,
+        30.865102639296186,
+        28.874269005847953
+      ]
+    },
+    {
+      "rep": 4,
+      "server": "resume",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.66669435445912,
+      "send_lag_ms": 11.630333005449245,
+      "resume_host_pct": [
+        27.4981765134938,
+        13.367052023121387,
+        15.686274509803921,
+        16.363636363636363
+      ]
+    },
+    {
+      "rep": 4,
+      "server": "cut",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 15.154873386158364,
+      "send_lag_ms": 19.047457676304447,
+      "resume_host_pct": [
+        39.44076526857984,
+        23.12680115273775,
+        20.760233918128655,
+        18.346627991298043
+      ]
+    },
+    {
+      "rep": 4,
+      "server": "mtx1",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 16.802205375603034,
+      "send_lag_ms": 10.058125676973617,
+      "resume_host_pct": [
+        32.63234227701233,
+        18.663761801016705,
+        19.695872556118754,
+        18.285714285714285
+      ]
+    },
+    {
+      "rep": 5,
+      "server": "mtx1",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 15.305081474537484,
+      "send_lag_ms": 10.125959001015872,
+      "resume_host_pct": [
+        31.8978102189781,
+        16.32068718682892,
+        19.56678700361011,
+        18.799710773680406
+      ]
+    },
+    {
+      "rep": 5,
+      "server": "cut",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.64466330990981,
+      "send_lag_ms": 11.083082672364242,
+      "resume_host_pct": [
+        31.90406976744186,
+        13.574007220216606,
+        16.76342525399129,
+        16.6545981173063
+      ]
+    },
+    {
+      "rep": 5,
+      "server": "resume",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 13.47207616095644,
+      "send_lag_ms": 11.612542002694681,
+      "resume_host_pct": [
+        27.219796215429405,
+        14.895155459146782,
+        15.418181818181818,
+        16.81159420289855
+      ]
+    },
+    {
+      "rep": 5,
+      "server": "mtx2",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 950,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 26.26321810217349,
+      "send_lag_ms": 11.437166649070463,
+      "resume_host_pct": [
+        41.391941391941394,
+        27.700220426157237,
+        30.34281546316557,
+        29.212656364974247
+      ]
+    },
+    {
+      "rep": 5,
+      "server": "snd64",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 12.82526339075851,
+      "send_lag_ms": 12.664083674703619,
+      "resume_host_pct": [
+        25.09090909090909,
+        11.352133044107013,
+        15.97676107480029,
+        15.804806991988347
+      ]
+    },
+    {
+      "rep": 5,
+      "server": "snd256",
+      "mode": "stop",
+      "regular": 4301600,
+      "background": {
+        "Received": 4301600,
+        "WarmMissing": 0,
+        "Incomplete": 0,
+        "MaxMissing": 0,
+        "Cuts": 0,
+        "Duplicates": 0,
+        "Reordered": 0,
+        "LateStarts": 0
+      },
+      "host_pct": 14.016388904268867,
+      "send_lag_ms": 12.92741667517916,
+      "resume_host_pct": [
+        28.937728937728938,
+        13.078034682080926,
+        15.661764705882353,
+        16.70266378689705
+      ]
+    }
+  ]
+}

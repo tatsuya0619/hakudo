@@ -1,0 +1,169 @@
+namespace probe
+
+priv const SIZE: u64 = 1200
+
+priv fn frame_header(channel: u8) -> [u8; 4] {
+    [36, channel, (SIZE >> 8).to_u8(), (SIZE & 255).to_u8()]
+}
+
+priv fn read_exact(fd: std.os.Fd, size: u64) -> std.bytes.Bytes
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.with_capacity(size)
+    while bytes.len() < size {
+        let n = std.sys.Net.recv_upto(fd, mut bytes, size - bytes.len())?
+        assert n > 0
+    }
+    bytes
+}
+
+priv fn emit(fd: std.os.Fd, packet: Shared<std.bytes.Bytes>, header: [u8], offset: u64)
+    -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
+    packet.with { bytes =>
+        if offset < header.len {
+            try std.sys.Net.send_vectored2(fd, header[offset..], bytes.view_of())
+        } else {
+            try std.sys.Net.send_from(fd, bytes, offset - header.len)
+        }
+    }
+}
+
+priv fn fill_until_blocked(fd: std.os.Fd, packet: Shared<std.bytes.Bytes>, start: u64) -> u64
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    let accepted = start
+    for _attempt in 0u64..16384u64 {
+        match emit(fd, packet, frame_header(2), accepted % (SIZE + 4)) {
+            .Ok(n) => {
+                assert n > 0
+                accepted += n
+            },
+            .Err(e) => {
+                if e.kind is .WouldBlock { return accepted }
+                fail e
+            },
+        }
+    }
+    assert false
+    0
+}
+
+priv fn verify_fast(fd: std.os.Fd, peer: std.os.Fd, packet: Shared<std.bytes.Bytes>, expected: [u8])
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    let header = frame_header(0)
+    for prefix in [0u64, 2, 4, 17] {
+        if prefix > 0 {
+            let h = if prefix < 4 { prefix } else { 4u64 }
+            std.sys.Net.send(fd, header[..h])?
+            if prefix > 4 { std.sys.Net.send(fd, expected[..prefix - 4])? }
+        }
+        let offset = prefix
+        let before = std.perf.buffer_copies()
+        while offset < SIZE + 4 {
+            let n = emit(fd, packet, header, offset)?
+            assert n > 0
+            offset += n
+        }
+        assert std.perf.buffer_copies() == before
+        let read = read_exact(peer, SIZE + 4)?
+        assert read.view_of()[..4].eq([36u8, 0, 4, 176])
+        assert read.view_of()[4..].eq(expected)
+    }
+}
+
+priv fn resume_writer(fd: std.os.Fd, peer: std.os.Fd, packet: Shared<std.bytes.Bytes>,
+    expected: [u8], initial: u64, writer: std.os.Fd, fast: std.os.Fd)
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poll) }
+    let tag = std.sys.Token { raw: 12 }
+    std.sys.Poll.register_fd(mut poll, fd.borrow(), tag, std.sys.Interest.of(.Writable))?
+    let events: Vec<std.sys.PollEvent> = []
+    let stream = std.bytes.Bytes.new()
+    let accepted = initial
+    for _round in 0u64..2u64 {
+        let start = stream.len()
+        while stream.len() < accepted {
+            let remaining = accepted - stream.len()
+            let size = if remaining < 1024 { remaining } else { 1024u64 }
+            let chunk = read_exact(peer, size)?
+            stream.push_bytes(chunk.view_of())
+            verify_fast(writer, fast, packet, expected)?
+            if stream.len() - start >= 4096
+                && std.sys.Poll.wait(mut poll, mut events, .Some(0))? > 0 { break }
+        }
+        assert stream.len() - start >= 4096
+        let count = std.sys.Poll.wait(mut poll, mut events, .Some(2_000_000_000))?
+        assert count == 1 && events[0].token == tag && events[0].writable
+        let previous = accepted
+        accepted = fill_until_blocked(fd, packet, previous)?
+        assert accepted > previous
+    }
+    let tail = read_exact(peer, accepted - stream.len())?
+    stream.push_bytes(tail.view_of())
+    let count = std.sys.Poll.wait(mut poll, mut events, .Some(2_000_000_000))?
+    assert count == 1 && events[0].token == tag && events[0].writable
+    std.sys.Poll.deregister_fd(mut poll, fd.borrow())?
+
+    let offset = accepted % (SIZE + 4)
+    while offset < SIZE + 4 {
+        let n = emit(fd, packet, frame_header(2), offset)?
+        assert n > 0
+        let chunk = read_exact(peer, n)?
+        stream.push_bytes(chunk.view_of())
+        offset += n
+    }
+    let data = stream.view_of()
+    let start: u64 = 0
+    while start < data.len {
+        assert data[start..start + 4].eq([36u8, 2, 4, 176])
+        assert data[start + 4..start + 4 + SIZE].eq(expected)
+        start += SIZE + 4
+    }
+}
+
+priv fn blocked_reader(listener: std.os.Fd, addr: std.sys.SocketAddr,
+    writer: std.os.Fd, fast: std.os.Fd, packet: Shared<std.bytes.Bytes>, expected: [u8])
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let slow_peer = std.sys.Net.connect(addr, .None)?
+    defer std.sys.Net.close_quiet(move slow_peer)
+    let pending = packet.share()
+    defer Shared.release(move pending)
+    let stalled = std.sys.Net.accept_nonblocking(listener)?
+    defer std.sys.Net.close_quiet(move stalled)
+    let accepted = fill_until_blocked(stalled, pending, 0)?
+    assert accepted > 0
+    verify_fast(writer, fast, packet, expected)?
+    assert pending.strong_count() == 2
+    resume_writer(stalled, slow_peer, pending, expected, accepted, writer, fast)?
+}
+
+priv fn fanout() needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
+    let publisher = std.sys.Net.connect(addr, .None)?
+    defer std.sys.Net.close_quiet(move publisher)
+    let incoming = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move incoming)
+    let fast = std.sys.Net.connect(addr, .None)?
+    defer std.sys.Net.close_quiet(move fast)
+    let writer = std.sys.Net.accept_nonblocking(listener)?
+    defer std.sys.Net.close_quiet(move writer)
+
+    let source = std.bytes.Bytes.zeroed(SIZE)
+    let body = source.slice_mut(0, SIZE)
+    for i in 0u64..SIZE { body[i] = (i % 251).to_u8() }
+    std.sys.Net.send(publisher, source.view_of())?
+    let input = read_exact(incoming, SIZE)?
+    let packet = Shared.new(move input)
+    errdefer Shared.release(move packet)
+    blocked_reader(listener, addr, writer, fast, packet, source.view_of())?
+    assert packet.strong_count() == 1
+    match Shared.try_unwrap(move packet) {
+        .Ok(bytes) => { assert bytes.view_of().eq(source.view_of()) },
+        .Err(other) => { Shared.release(move other); assert false },
+    }
+}
+
+test "stalled and slow TCP reads do not stop a second viewer" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live } { fanout()? }
+}

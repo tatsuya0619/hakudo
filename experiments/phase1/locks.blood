@@ -1,0 +1,43 @@
+namespace probe
+
+priv const STEPS: u64 = 500_000
+
+priv fn increment(counter: std.sync.Mutex<u64>) {
+    for _i in 0u64..STEPS {
+        counter.with { mut n => n += 1 }
+    }
+}
+
+priv fn lock_probe(contended: bool) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let left = std.sync.CachePadded.new(std.sync.Mutex.new(0u64))
+    let right = std.sync.CachePadded.new(std.sync.Mutex.new(0u64))
+    let ready = std.sync.Channel.new<u64>(1)
+    defer ready.release()
+    let start = std.sync.Channel.new<u64>(1)
+    defer start.release()
+    let elapsed = scope {
+        let task = fork {
+            let started = ready.try_send(std.perf.thread_id())
+            assert started.is_ok()
+            let go = start.recv_timeout(2_000_000_000)
+            assert go is .Ok(1)
+            if contended { increment(left.value) } else { increment(right.value) }
+            std.perf.now_ns()
+        }
+        let id = ready.recv_timeout(2_000_000_000).ok() ?? 0u64
+        assert id != 0 && id != std.perf.thread_id()
+        let begin = std.perf.now_ns()
+        let go = start.try_send(1)
+        assert go.is_ok()
+        increment(left.value)
+        let local_end = std.perf.now_ns()
+        let remote_end = task.join_ok()
+        let end = if local_end > remote_end { local_end } else { remote_end }
+        end - begin
+    }
+    let a = left.into_inner().into_inner()
+    let b = right.into_inner().into_inner()
+    assert a + b == 2 * STEPS
+    assert b == (if contended { 0u64 } else { STEPS })
+    std.sys.Stdio.write_out("contended=$contended left=$a right=$b ns=$elapsed\n")?
+}

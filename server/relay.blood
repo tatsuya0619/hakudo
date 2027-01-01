@@ -1,0 +1,292 @@
+namespace hakudo
+
+priv linear struct Relay {
+    peers: Vec<Peer>,
+    source: Source = Source {},
+    frame: Frame,
+    stats: Stats = Stats {},
+    budget: Budget,
+    poll: std.sys.Poller,
+    stopping: u64 = 0,
+}
+
+priv fn peer_cost(l: Limits) -> u64 {
+    l.peer_slots * std.mem.size_of<Peer>()
+}
+
+priv fn source_cost(l: Limits) -> u64 {
+    let description = 4 * (l.sdp_bytes + 256)
+    let publisher_input = input_limit(l) + l.sdp_bytes
+    frame_cost(l) + description + publisher_input
+}
+
+priv fn admit(mut b: Budget, l: Limits, frame_storage: u64) -> bool {
+    let queue = queue_cost(l)
+    let input = input_cost(l)
+    if !fits(b, l, queue + frame_storage, true) || !fits(b, l, queue + input + frame_storage, false) {
+        return false
+    }
+    reserve(mut b, l, queue, true) && reserve(mut b, l, input, false)
+}
+
+priv fn refuse(move fd: std.os.Fd, mut stats: Stats, reason: str) needs { std.sys.Net, std.os.Libc } {
+    std.sys.Net.close_quiet(move fd)
+    stats.refused += 1
+    log_line(mut stats, "event=refused reason=$reason")
+}
+
+priv fn accept_turn(mut r: Relay, listener: std.os.Fd, l: Limits)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
+    for _i in 0u64..16 {
+        let result = try std.sys.Net.accept_nonblocking(listener)
+        let fd = match move result {
+            .Ok(fd) => move fd,
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) {
+                    r.stats.refused += 1
+                    log_line(mut r.stats, "event=refused reason=accept")
+                }
+                return
+            },
+        }
+        if r.peers.len() >= l.connections {
+            refuse(move fd, mut r.stats, "connection_limit")
+            continue
+        }
+        if l.send_buffer != 0 {
+            let set = try std.os.set_option(fd, std.os.SOL_SOCKET, std.os.SO_SNDBUF, l.send_buffer.to_i32())
+            if set.is_err() { refuse(move fd, mut r.stats, "send_buffer"); continue }
+        }
+        if !admit(mut r.budget, l, r.source.peak_cost) { refuse(move fd, mut r.stats, "memory_limit"); continue }
+        let token = r.stats.accepted + 2
+        let ready = std.sys.Interest.of(.Readable)
+        let reg = try std.sys.Poll.register_fd(mut r.poll, fd.borrow(), std.sys.Token { raw: token }, ready)
+        if reg.is_err() {
+            refund(mut r.budget, queue_cost(l), true)
+            refund(mut r.budget, input_cost(l), false)
+            refuse(move fd, mut r.stats, "poll_register")
+            continue
+        }
+        let port = peer_port(fd) ?? 0
+        let snd = std.os.get_option(fd, std.os.SOL_SOCKET, std.os.SO_SNDBUF) ?? 0
+        let rcv = std.os.get_option(fd, std.os.SOL_SOCKET, std.os.SO_RCVBUF) ?? 0
+        let session = Session { until: std.sys.Clock.now() + l.request_ns }
+        let q = new_queue(l)
+        assert q.slots.cap() == l.queue_slots
+        let peer = Peer { fd: move fd, token, port, session, rx: new_input(l), q: move q }
+        r.peers.push(move peer)
+        r.stats.accepted += 1
+        log_line(mut r.stats, "event=accepted token=$token port=$port snd=$snd rcv=$rcv")
+    }
+}
+
+priv fn release_peer(move p: Peer, mut poll: std.sys.Poller, mut b: Budget, l: Limits, now: u64,
+    mut stats: Stats) needs { std.sys.Poll, std.sys.Net, std.os.Libc } {
+    if (try std.sys.Poll.deregister_fd(mut poll, p.fd.borrow())).is_err() {
+        log_line(mut stats, "event=error reason=poll_deregister token=${p.token}")
+    }
+    refund(mut b, p.rx.bytes.cap(), false)
+    refund(mut b, queue_cost(l), true)
+    let Peer { fd, q, .. } = move p
+    std.sys.Net.close_quiet(move fd)
+    close_queue(move q, mut b, now)
+}
+
+priv fn end_source(mut r: Relay) needs { std.os.Libc } {
+    if !r.frame.complete && r.frame.bytes > 0 { r.source.incomplete += 1 }
+    log_source(mut r.stats, r.source)
+    clear_frame(mut r.frame, mut r.budget)
+    for i in 0u64..r.peers.len() {
+        if r.peers[i].session.generation == r.source.path.owner && r.peers[i].reason.is_empty() {
+            after_writes(mut r.peers[i], "source_end")
+        }
+    }
+    r.source = Source {}
+}
+
+priv fn reap(mut r: Relay, l: Limits, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
+    let before = r.peers.len()
+    let i = 0u64
+    while i < r.peers.len() {
+        if r.peers[i].reason.is_empty() || (r.peers[i].drain && r.peers[i].q.count > 0) {
+            i += 1
+            continue
+        }
+        let .Ok(p) = try r.peers.swap_remove(i) else { assert false; break }
+        r.stats.closed += 1
+        log_close(mut r.stats, p, now)
+        let ended = p.token == r.source.path.owner
+        release_peer(move p, mut r.poll, mut r.budget, l, now, mut r.stats)
+        if ended {
+            end_source(mut r)
+            i = 0
+        }
+    }
+    if before != 0 && r.peers.len() == 0 { log_totals(mut r.stats, "idle", r.budget) }
+}
+
+priv fn reclaim(mut r: Relay, l: Limits, cost: u64) {
+    let at = std.u64.MAX
+    let slow = r.peers.len()
+    for i in 0u64..r.peers.len() {
+        if !is_reader(r.peers[i].session) { continue }
+        let first = oldest_rtp(r.peers[i].q)
+        if first < at {
+            at = first
+            slow = i
+        }
+    }
+    if slow < r.peers.len() {
+        terminate(mut r.peers[slow], "stream_pressure")
+        return
+    }
+    let newest = 0u64
+    let candidate = r.peers.len()
+    for i in 0u64..r.peers.len() {
+        let s = r.peers[i].session
+        let preparing = s.stage is .Idle | .Described | .PlaySetup
+        if preparing && r.peers[i].token > newest {
+            newest = r.peers[i].token
+            candidate = i
+        }
+    }
+    if candidate < r.peers.len() {
+        terminate(mut r.peers[candidate], "stream_pressure")
+        return
+    }
+    for i in 0u64..r.peers.len() {
+        if r.peers[i].token == r.source.path.owner {
+            let reason = if r.budget.stream + cost > l.stream_bytes { "stream_limit" } else { "process_limit" }
+            terminate(mut r.peers[i], reason)
+            break
+        }
+    }
+}
+
+priv fn dispatch(mut r: Relay, event: std.sys.PollEvent) {
+    // If an fd is reused after Poll returns, the new connection has a different token.
+    for i in 0u64..r.peers.len() {
+        if r.peers[i].token != event.token.raw { continue }
+        if event.readable || event.hangup || event.error { r.peers[i].readable = true }
+        if event.writable || event.error { r.peers[i].writable = true }
+        break
+    }
+}
+
+priv fn read_ready(mut r: Relay, l: Limits, now: u64)
+    needs { std.sys.Net, std.sys.Random } {
+    for i in 0u64..r.peers.len() {
+        check_timeout(mut r.peers[i], mut r.budget, l, now)
+        if !r.peers[i].reason.is_empty() || !r.peers[i].readable { continue }
+        if r.frame.complete && r.peers[i].token == r.source.path.owner { continue }
+        let cost = read_turn(mut r.peers[i], mut r.source, mut r.frame, mut r.budget, l, now)
+        if cost != 0 {
+            r.peers[i].readable = true
+            reclaim(mut r, l, cost)
+        }
+    }
+}
+
+priv fn offer(mut p: Peer, src: Source, f: Frame, mut b: Budget, l: Limits, now: u64,
+    mut work: u64) -> bool needs { std.os.Libc } {
+    if !is_reader(p.session) || !p.reason.is_empty() { return true }
+    if src.await_idr && p.session.stage is .Playing {
+        p.session.stage = .Waiting
+        p.session.wait_at = now
+    }
+    if p.session.stage is .Waiting && p.session.wait_at == 0 && src.path.last_input > p.session.wait_after {
+        p.session.wait_at = src.path.last_input
+    }
+    if !f.complete || p.session.frame >= src.path.frame { return true }
+    if work >= 1024 { return false }
+    if p.session.recovering && f.idr && p.writable && !p.retry_idr && oldest_rtp(p.q) != std.u64.MAX {
+        p.retry_idr = true
+        return false
+    }
+    p.retry_idr = false
+    work += f.packets.len()
+    if l.resync && skip_offer(mut p, f, mut b, l, now) {
+        p.session.frame = src.path.frame
+        return true
+    }
+    let reason = deliver(mut p.session, mut p.q, mut b, l, src.path, f, now)
+    if !reason.is_empty() { terminate(mut p, reason) }
+    true
+}
+
+priv fn write_ready(mut r: Relay, l: Limits, now: u64)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
+    let work = 0u64
+    let done = true
+    for i in 0u64..r.peers.len() {
+        if r.peers[i].reason.is_empty() && r.peers[i].q.count == 0
+            && r.peers[i].session.report_at != 0 && now >= r.peers[i].session.report_at {
+            let reason = send_report(mut r.peers[i].session, mut r.peers[i].q, mut r.source, mut r.budget, l, now)
+            if !reason.is_empty() { terminate(mut r.peers[i], reason) }
+        }
+        let empty = r.peers[i].q.count == 0
+        if !offer(mut r.peers[i], r.source, r.frame, mut r.budget, l, now, mut work) { done = false }
+        let count = r.peers[i].q.count
+        let batch = empty && count > 1 && count <= TURN_PACKETS && r.peers[i].reason.is_empty()
+            && r.frame.bytes <= r.frame.batch.cap()
+        if batch { stage_frame(mut r.frame.batch, r.frame.packets, r.peers[i].session.rtp) }
+        let wire: [u8] = if batch { r.frame.batch.view_of() } else { b"" }
+        write_turn(mut r.peers[i], mut r.poll, mut r.budget, l, wire, now)
+    }
+    r.source.await_idr = false
+    if done && r.frame.complete { clear_frame(mut r.frame, mut r.budget) }
+}
+
+priv fn wait_ns(r: Relay, l: Limits, now: u64) -> u64 {
+    if r.frame.complete { return 0 }
+    let next = if r.stopping != 0 { r.stopping } else { now + SECOND }
+    for i in 0u64..r.peers.len() {
+        next = std.num.min(next, deadline(r.peers[i], l))
+        if next <= now { return 0 }
+    }
+    if next <= now { 0 } else { next - now }
+}
+
+priv fn run_loop(mut r: Relay, l: Limits, listener: std.os.Fd, signals: std.sys.SignalWatcher)
+    needs { std.sys.Net, std.sys.Signals, std.sys.Random, std.sys.Clock, std.sys.Poll, std.os.Libc }
+    fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    while true {
+        let timeout = wait_ns(r, l, std.sys.Clock.now())
+        let count = std.sys.Poll.wait(mut r.poll, mut events, .Some(timeout))?
+        let now = std.sys.Clock.now()
+        for i in 0u64..count {
+            let event = events[i]
+            if event.token.raw == 0 {
+                if r.stopping == 0 { accept_turn(mut r, listener, l) }
+            } else if event.token.raw == 1 {
+                if std.sys.Signals.try_recv(signals)? is .Some(_) && r.stopping == 0 {
+                    std.sys.Poll.deregister_fd(mut r.poll, listener.borrow())?
+                    r.stopping = now + std.num.min(l.queue_ns, 250 * MS)
+                    for j in 0u64..r.peers.len() { after_writes(mut r.peers[j], "shutdown") }
+                }
+            } else { dispatch(mut r, event) }
+        }
+        if r.stopping != 0 && now >= r.stopping { break }
+        read_ready(mut r, l, now)
+        write_ready(mut r, l, std.sys.Clock.now())
+        reap(mut r, l, std.sys.Clock.now())
+        r.stats.loop_ns = std.num.max(r.stats.loop_ns, std.sys.Clock.now() - now)
+        if r.stopping != 0 && r.peers.len() == 0 { break }
+    }
+}
+
+priv fn finish(move r: Relay, l: Limits) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    for i in 0u64..r.peers.len() { terminate(mut r.peers[i], "shutdown") }
+    let now = std.sys.Clock.now()
+    reap(mut r, l, now)
+    let Relay { peers, frame, budget, poll, stats, .. } = move r
+    Vec.drain_with(move peers) { move p => release_peer(move p, mut poll, mut budget, l, now, mut stats) }
+    close_frame(move frame, mut budget)
+    if (try std.sys.Poll.close(mut poll)).is_err() { log_line(mut stats, "event=error reason=poll_close") }
+    refund(mut budget, source_cost(l), true)
+    refund(mut budget, peer_cost(l) + CONTROL_RESERVE, false)
+    log_totals(mut stats, "stopped", budget)
+    assert budget.refs == 0 && budget.queued == 0 && budget.bodies == 0
+    assert budget.total == 0 && budget.stream == 0
+}

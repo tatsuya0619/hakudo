@@ -1,0 +1,37 @@
+namespace hakudo
+
+@derive(Copy)
+priv struct Transport {
+    rtp: u8,
+    rtcp: u8,
+    record: bool,
+}
+
+priv fn parse_transport(value: str) -> Option<Transport> {
+    let fields = value.ascii_lower_str().splitn(";", 5)
+    if fields.len() < 3 || fields.len() > 4 || fields[0].trim_view() != "rtp/avp/tcp" { return .None }
+    let unicast = false
+    let channels = ""
+    let mode = ""
+    for i in 1u64..fields.len() {
+        let field = fields[i].trim_view()
+        if field == "unicast" && !unicast {
+            unicast = true
+            continue
+        }
+        let .Ok(option) = try field.split_once("=") else { return .None }
+        if option.after.is_empty() { return .None }
+        match option.before {
+            "interleaved" if channels.is_empty() => { channels = option.after },
+            "mode" if mode.is_empty() => { mode = option.after },
+            _ => { return .None },
+        }
+    }
+    let record = mode == "record" || mode == "\"record\""
+    if !unicast || (!record && !mode.is_empty() && mode != "play" && mode != "\"play\"") { return .None }
+    let .Ok(pair) = try channels.split_once("-") else { return .None }
+    let .Some(rtp) = decimal(pair.before) else { return .None }
+    let .Some(rtcp) = decimal(pair.after) else { return .None }
+    if rtp > 254 || rtcp != rtp + 1 { return .None }
+    .Some(Transport { rtp: rtp.to_u8(), rtcp: rtcp.to_u8(), record })
+}

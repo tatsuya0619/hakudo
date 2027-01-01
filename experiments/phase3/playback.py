@@ -1,0 +1,82 @@
+"""Compare direct decoding with two FFplay viewers that join the same GOP of an FFmpeg stream."""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+from host import BINARY, ROOT, entries, relay, wait_for
+
+sys.path.insert(0, str(ROOT / "experiments" / "phase2"))
+import interop
+
+
+def last_frame(directory):
+    frames = re.findall(rb"(?m)^frame=(\d+)", (directory / "progress.log").read_bytes())
+    return int(frames[-1]) if frames else 0
+
+
+@contextmanager
+def stream(binary, directory):
+    with relay(binary, directory) as (port, _):
+        url = f"rtsp://127.0.0.1:{port}/live"
+        progress = directory / "progress.log"
+        with progress.open("wb") as output, (directory / "ffmpeg.log").open("wb") as err:
+            publisher = subprocess.Popen(
+                [*interop.command(True, True), url], stdin=subprocess.DEVNULL, stdout=output, stderr=err
+            )
+            try:
+                until = time.monotonic() + 10
+                while time.monotonic() < until and publisher.poll() is None:
+                    if last_frame(directory) >= 20:
+                        break
+                    time.sleep(0.005)
+                else:
+                    raise RuntimeError(f"publisher did not reach frame 20 in {directory}")
+                yield port, url, publisher
+            finally:
+                interop.terminate(publisher)
+        wait_for(directory, "idle")
+    source = entries(directory, "source_end")
+    if len(source) != 1 or source[0]["frames"] != "240" or source[0]["idr"] != "4":
+        raise RuntimeError(f"expected one complete source, see {directory}")
+    if any(int(source[0][k]) for k in ("missing", "duplicate", "late", "damaged", "incomplete")):
+        raise RuntimeError(f"invalid source, see {directory}")
+
+
+def trial(binary, directory, expected):
+    with stream(binary, directory) as (_, url, publisher):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            players = []
+            for name in ("first", "second"):
+                path = directory / name
+                path.mkdir()
+                players.append(pool.submit(interop.watch, url, path, publisher))
+            results = [player.result() for player in players]
+    readers = [line for line in entries(directory, "closed") if line["state"] == "Stage.Playing"]
+    if len(readers) != 2 or any(r["reason"] != "source_end" or int(r["pending"]) for r in readers):
+        raise RuntimeError(f"expected one source and two players, see {directory}")
+    for _, frames, digest in results:
+        if frames != 180 or digest != expected:
+            raise RuntimeError(f"decode mismatch in {directory}: {results}")
+    return {"showinfo_sha256": expected, "frames_each": 180, "first_decode_ms": [r[0] for r in results]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--binary", type=Path, default=BINARY)
+    args = parser.parse_args()
+    args.output.mkdir(parents=True)
+    result = trial(args.binary, args.output, interop.reference())
+    (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(result)
+
+
+if __name__ == "__main__":
+    main()

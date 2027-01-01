@@ -1,0 +1,136 @@
+namespace hakudo
+
+@derive(Copy)
+priv struct RtcpEvent {
+    sender: u32,
+    sr: bool = false,
+    rr: bool = false,
+    bye: bool = false,
+    lsr: u32 = 0,
+}
+
+priv fn rtcp_fill(data: [u8]) -> bool {
+    if data.len > 3 { return false }
+    for b in data { if b != 0 { return false } }
+    true
+}
+
+priv fn rtcp_sdes(items: [u8]) -> bool {
+    let pos: u64 = 0
+    let cname = false
+    while pos < items.len {
+        let tag = items[pos]
+        if tag == 0 { return cname && rtcp_fill(items[pos + 1..]) }
+        if pos + 2 > items.len { return false }
+        let n = items[pos + 1].to_u64()
+        if tag == 1 {
+            if cname || n == 0 { return false }
+            cname = true
+        }
+        pos += 2 + n
+    }
+    false
+}
+
+priv fn rtcp_bye(reason: [u8]) -> bool {
+    if reason.len == 0 { return true }
+    let end = 1 + reason[0].to_u64()
+    end <= reason.len && rtcp_fill(reason[end..])
+}
+
+// Allow one sender per connection. Accept FFmpeg's standalone SR and SR + BYE.
+priv fn rtcp_packet(packet: [u8], publisher: bool, peer: Option<u32>, local: u32) -> Option<RtcpEvent> {
+    if packet.len < 8 { return .None }
+    let sender = std.bytes.load_u32_be(packet, 4)
+    if sender == local { return .None }
+    if peer is .Some(bound) && bound != sender { return .None }
+    let event = RtcpEvent { sender }
+    let sdes = false
+    let pos: u64 = 0
+    while pos < packet.len {
+        if packet.len - pos < 8 || packet[pos] >> 6 != 2 { return .None }
+        let size = (std.bytes.load_u16_be(packet, pos + 2).to_u64() + 1) * 4
+        if size < 8 || size > packet.len - pos { return .None }
+        let end = pos + size
+        if packet[pos] & 32 != 0 {
+            let pad = packet[end - 1].to_u64()
+            if pos == 0 || end != packet.len || pad == 0 || pad % 4 != 0 || pad > size - 8 {
+                return .None
+            }
+            end -= pad
+        }
+        let count = (packet[pos] & 31).to_u64()
+        let kind = packet[pos + 1]
+        let part = packet[pos..end]
+        if std.bytes.load_u32_be(part, 4) != sender { return .None }
+        if kind == 200 || kind == 201 {
+            if pos != 0 || (kind == 200) != publisher || count > 1 { return .None }
+            let base = if publisher { 28u64 } else { 8u64 }
+            if part.len != base + 24 * count { return .None }
+            if count == 1 && std.bytes.load_u32_be(part, base) != local { return .None }
+            event.sr = publisher
+            event.rr = !publisher
+            if publisher { event.lsr = std.bytes.load_u32_be(part, 10) }
+        } else if kind == 202 {
+            if pos == 0 || sdes || count != 1 || !rtcp_sdes(part[8..]) { return .None }
+            sdes = true
+        } else if kind == 203 {
+            if pos + size != packet.len || count != 1 || !rtcp_bye(part[8..]) { return .None }
+            event.bye = true
+        } else {
+            return .None
+        }
+        pos += size
+    }
+    .Some(event)
+}
+
+priv fn rtcp_append_sdes(mut out: std.bytes.Bytes, ssrc: u32) {
+    out.push_bytes([0x81u8, 202, 0, 4])
+    out.push_u32_be(ssrc)
+    out.push_bytes([1u8, 9])
+    out.push_bytes(b"127.0.0.1")
+    out.push_byte(0)
+}
+
+// timestamp is the 90 kHz RTP time at unix_ns. The counters track what this connection has sent.
+priv fn rtcp_sr(ssrc: u32, unix_ns: u64, timestamp: u32, packets: u64, octets: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(48)
+    out.push_bytes([0x80u8, 200, 0, 6])
+    out.push_u32_be(ssrc)
+    out.push_u32_be((unix_ns / 1_000_000_000 + 2_208_988_800).to_u32())
+    out.push_u32_be(((unix_ns % 1_000_000_000 << 32) / 1_000_000_000).to_u32())
+    out.push_u32_be(timestamp)
+    out.push_u32_be(packets.to_u32())
+    out.push_u32_be(octets.to_u32())
+    rtcp_append_sdes(mut out, ssrc)
+    out
+}
+
+priv fn rtcp_rr(ssrc: u32, mut state: RtpState, lsr: u32, delay_ns: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(52)
+    let received = state.received - state.prior_received
+    let expected = state.expected - state.prior_expected
+    if received == 0 {
+        out.push_bytes([0x80u8, 201, 0, 1])
+        out.push_u32_be(ssrc)
+    } else {
+        let fraction = if expected > received { (expected - received) * 256 / expected } else { 0u64 }
+        let lost = std.num.clamp(state.expected.to_i64() - state.received.to_i64(), -8_388_608, 8_388_607)
+        let delay = if lsr == 0 { 0u64 } else {
+            delay_ns / 1_000_000_000 * 65536 + delay_ns % 1_000_000_000 * 65536 / 1_000_000_000
+        }
+        out.push_bytes([0x81u8, 201, 0, 7])
+        out.push_u32_be(ssrc)
+        out.push_u32_be(state.ssrc ?? 0u32)
+        out.push_u32_be((fraction.to_u32() << 24) | (lost.to_u32() & 0xffffff))
+        out.push_u32_be(state.highest.to_u32())
+        out.push_u32_be((state.jitter16 >> 4).to_u32())
+        out.push_u32_be(lsr)
+        out.push_u32_be(delay.to_u32())
+        state.prior_received = state.received
+        state.prior_expected = state.expected
+    }
+    rtcp_append_sdes(mut out, ssrc)
+    out
+}

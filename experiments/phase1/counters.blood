@@ -1,0 +1,105 @@
+namespace probe
+
+priv const COUNT: u64 = 1000
+
+priv fn clone_batch(input: std.bytes.Bytes) -> (std.perf.SpanDelta, u64) {
+    let outputs = Vec.with_capacity<std.bytes.Bytes>(COUNT)
+    let span = std.perf.Span.begin()
+    for _i in 0u64..COUNT {
+        outputs.push(input.clone())
+    }
+    let delta = span.end()
+    let held: u64 = 0
+    for b in outputs {
+        assert b.view_of().eq(input.view_of())
+        held += b.cap()
+    }
+    assert delta.buffer_copies >= COUNT && held >= COUNT * SIZE
+    (delta, held)
+}
+
+priv fn shared_batch(input: Shared<std.bytes.Bytes>) -> (std.perf.SpanDelta, u64) {
+    let outputs = Vec.with_capacity<Shared<std.bytes.Bytes>>(COUNT)
+    let span = std.perf.Span.begin()
+    for _i in 0u64..COUNT {
+        outputs.push(input.share())
+    }
+    let delta = span.end()
+    assert input.strong_count() == COUNT + 1
+    for b in move outputs {
+        assert b.with { data => data.len() } == SIZE
+        Shared.release(move b)
+    }
+    assert input.strong_count() == 1
+    let cap = input.with { data => data.cap() }
+    assert delta.buffer_copies == 0 && cap >= SIZE
+    (delta, cap)
+}
+
+priv fn cycle(reuse: bool) -> (std.perf.SpanDelta, u64) {
+    let spare = std.bytes.Bytes.new()
+    let total: u64 = 0
+    let span = std.perf.Span.begin()
+    for _i in 0u64..COUNT {
+        if spare.is_empty() { spare = std.bytes.Bytes.zeroed(SIZE) }
+        let packet = Shared.new(move spare)
+        let reader = packet.share()
+        total += reader.with { data => data.len() }
+        Shared.release(move reader)
+        spare = if reuse {
+            match Shared.try_unwrap(move packet) {
+                .Ok(bytes) => bytes,
+                .Err(other) => { Shared.release(move other); assert false; std.bytes.Bytes.new() },
+            }
+        } else {
+            Shared.release(move packet)
+            std.bytes.Bytes.new()
+        }
+    }
+    let delta = span.end()
+    assert total == COUNT * SIZE && spare.len() == (if reuse { SIZE } else { 0u64 })
+    let cap = spare.cap()
+    assert if reuse { cap >= SIZE } else { cap == 0 }
+    (delta, cap)
+}
+
+priv fn print_delta(name: str, sample: (std.perf.SpanDelta, u64))
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let (d, capacity) = sample
+    std.sys.Stdio.write_out("$name allocs=${d.allocs} heap_bytes=${d.heap_bytes} buffer_copies=${d.buffer_copies} capacity=$capacity\n")?
+}
+
+priv fn counters() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let source = std.bytes.Bytes.zeroed(SIZE)
+    let clone = clone_batch(source)
+    let root = Shared.new(move source)
+    let share = shared_batch(root)
+    Shared.release(move root)
+    let fresh = cycle(false)
+    let reused = cycle(true)
+    let (new_body, _) = fresh
+    let (one_slot, _) = reused
+    assert one_slot.allocs < new_body.allocs
+    print_delta("clone", clone)?
+    print_delta("share", share)?
+    print_delta("fresh", fresh)?
+    print_delta("reuse", reused)?
+}
+
+test "a clone copies the body but a shared handle does not" {
+    let bytes = std.bytes.Bytes.zeroed(SIZE)
+    let (copied, cloned_cap) = clone_batch(bytes)
+    let packet = Shared.new(move bytes)
+    let (shared, shared_cap) = shared_batch(packet)
+    Shared.release(move packet)
+    assert shared_cap >= SIZE && cloned_cap >= COUNT * SIZE
+    assert copied.buffer_copies >= COUNT
+    assert shared.buffer_copies == 0
+}
+
+test "reuse keeps one body and reduces allocations" {
+    let (fresh, empty) = cycle(false)
+    let (pooled, spare) = cycle(true)
+    assert empty == 0 && spare >= SIZE
+    assert pooled.allocs < fresh.allocs
+}

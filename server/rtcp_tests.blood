@@ -1,0 +1,150 @@
+namespace hakudo
+
+test "RTCP accepts FFmpeg sender reports with and without a trailing BYE" {
+    let wire = [0x80u8, 200, 0, 6, 0xb2, 13, 92, 65, 0xee, 0xde, 0xf1, 0xe0,
+        0x2e, 0x97, 0x8d, 0x4f, 0xbc, 0x11, 0x5e, 0xbf, 0, 0, 0, 13, 0, 0, 47, 25,
+        129, 203, 0, 1, 0xb2, 13, 92, 65]
+    let .Some(first) = rtcp_packet(wire[..28], true, .None, 2) else { assert false; return }
+    assert first.sr && !first.rr && !first.bye
+    assert first.sender == 0xb20d5c41 && first.lsr == 0xf1e02e97
+    let .Some(last) = rtcp_packet(wire, true, .Some(first.sender), 2) else { assert false; return }
+    assert last.sr && last.bye && last.sender == first.sender
+    assert rtcp_packet(wire, false, .None, 2) is .None
+    assert rtcp_packet(wire, true, .Some(9), 2) is .None
+    assert rtcp_packet(wire, true, .None, first.sender) is .None
+    for n in 0u64..36u64 {
+        if n != 28 { assert rtcp_packet(wire[..n], true, .None, 2) is .None }
+    }
+    let state = rtp_state()
+    state.ssrc = .Some(first.sender)
+    assert sample_event(mut state, 1, 1, true, [0x65u8, 128]).kind is .Fatal
+}
+
+test "RTCP emits an SR with NTP, RTP, sent packet and payload counts and SDES" {
+    let sr = rtcp_sr(0x10203040, 1500000000, 0xff001122, 0x100000001, 0x200000123)
+    assert sr.view_of().eq([0x80u8, 200, 0, 6, 16, 32, 48, 64,
+        0x83, 0xaa, 0x7e, 0x81, 128, 0, 0, 0, 0xff, 0, 17, 34,
+        0, 0, 0, 1, 0, 0, 1, 35, 129, 202, 0, 4, 16, 32, 48, 64,
+        1, 9, 49, 50, 55, 46, 48, 46, 48, 46, 49, 0])
+    let .Some(report) = rtcp_packet(sr, true, .None, 1) else { assert false; return }
+    assert report.sr && !report.bye && report.lsr == 0x7e818000
+}
+
+test "RTCP RR counts loss per interval, extends sequence, estimates jitter and echoes LSR" {
+    let state = rtp_state()
+    let empty = rtcp_rr(7, mut state, 0, 0)
+    assert empty.len() == 28 && empty.view_of()[..8].eq([128u8, 201, 0, 1, 0, 0, 0, 7])
+    assert rtcp_packet(empty, false, .None, 0x10203040) is .Some(_)
+    assert sample_event(mut state, 65534, 1000, true, [0x65u8, 128]).idr
+    assert sample_event(mut state, 0, 1640, true, [0x65u8, 128]).gap == 1
+    let rr = rtcp_rr(7, mut state, 0x01020304, 1500000000)
+    assert rr.len() == 52
+    assert rr.view_of()[..32].eq([129u8, 201, 0, 7, 0, 0, 0, 7, 16, 32, 48, 64,
+        85, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 40, 1, 2, 3, 4, 0, 1, 128, 0])
+    let .Some(report) = rtcp_packet(rr, false, .Some(7), 0x10203040) else { assert false; return }
+    assert report.rr && !report.sr && !report.bye
+    assert rtcp_packet(rr, true, .Some(7), 0x10203040) is .None
+    assert rtcp_packet(rr, false, .Some(7), 0x10203041) is .None
+    assert rtcp_rr(7, mut state, 0, 0).len() == 28
+    assert sample_event(mut state, 1, 2280, true, [0x41u8, 128]).end
+    let no_gap = rtcp_rr(7, mut state, 0, 1)
+    assert no_gap.view_of()[12..16].eq([0u8, 0, 0, 1])
+    assert sample_event(mut state, 65535, 1010, true, [0x41u8, 128]).kind is .Late
+    assert sample_event(mut state, 1, 2280, true, [0x41u8, 128]).kind is .Duplicate
+    let negative = rtcp_rr(7, mut state, 0, 2000000000)
+    assert negative.view_of()[12..16].eq([0u8, 255, 255, 255])
+    assert negative.view_of()[24..32].eq([0u8, 0, 0, 0, 0, 0, 0, 0])
+}
+
+test "RTCP rejects malformed compound length, version, report count and mismatched source" {
+    let sr = rtcp_sr(1, 0, 0, 0, 0)
+    sr.put_u16_be(0, 0x40c8)
+    assert rtcp_packet(sr, true, .None, 2) is .None
+    sr.put_u16_be(0, 0x81c8)
+    assert rtcp_packet(sr, true, .None, 2) is .None
+    sr.put_u16_be(0, 0x80c8)
+    for n in [0u16, 1, 5, 7, 65535] {
+        sr.put_u16_be(2, n)
+        assert rtcp_packet(sr, true, .None, 2) is .None
+    }
+    sr.put_u16_be(2, 6)
+    sr.put_u32_be(32, 9)
+    assert rtcp_packet(sr, true, .None, 2) is .None
+    sr.put_u32_be(32, 1)
+    sr.put_u16_be(28, 0x81ca)
+    assert rtcp_packet(sr, true, .None, 2) is .Some(_)
+    for flags in [0x01cau16, 0x81cc, 0x82ca, 0x80ca] {
+        sr.put_u16_be(28, flags)
+        assert rtcp_packet(sr, true, .None, 2) is .None
+    }
+}
+
+test "RTCP SDES requires a terminated nonempty CNAME and padding only on the last member" {
+    let sr = rtcp_sr(1, 0, 0, 0, 0)
+    for head in [0x0100u16, 0x010a, 0x01ff, 0x0209] {
+        sr.put_u16_be(36, head)
+        assert rtcp_packet(sr, true, .None, 2) is .None
+    }
+    sr.put_u16_be(36, 0x0109)
+    sr.put_u16_be(28, 0xa1ca)
+    sr.put_u16_be(30, 5)
+    sr.push_u32_be(4)
+    assert rtcp_packet(sr, true, .None, 2) is .Some(_)
+    for bad in [0u32, 3, 16, 32] {
+        sr.put_u32_be(48, bad)
+        assert rtcp_packet(sr, true, .None, 2) is .None
+    }
+    sr.put_u32_be(48, 4)
+    sr.push_bytes([129u8, 203, 0, 1, 0, 0, 0, 1])
+    assert rtcp_packet(sr, true, .None, 2) is .None
+}
+
+test "RTCP BYE names the peer, ends the compound and validates reason length and fill" {
+    let wire = [128u8, 201, 0, 1, 0, 0, 0, 1, 129, 203, 0, 2, 0, 0, 0, 1, 2, 111, 107, 0]
+    let .Some(e) = rtcp_packet(wire, false, .Some(1), 2) else { assert false; return }
+    assert e.rr && e.bye && e.sender == 1
+    assert rtcp_packet(wire[8..], true, .Some(1), 2) is .Some(_)
+    wire[19] = 1
+    assert rtcp_packet(wire, false, .None, 2) is .None
+    wire[16] = 4
+    assert rtcp_packet(wire, false, .None, 2) is .None
+    wire[16] = 3
+    wire[15] = 3
+    assert rtcp_packet(wire, false, .None, 2) is .None
+    wire[15] = 1
+    wire[1] = 203
+    wire[0] = 129
+    assert rtcp_packet(wire, false, .None, 2) is .None
+}
+
+test "RTCP RR uses arrival time in 90 kHz ticks across RTP timestamp wrap" {
+    let state = rtp_state()
+    let first = sample_rtp(1, 0xffffff00, true, [0x65u8, 128])
+    let second = sample_rtp(2, 8744, true, [0x41u8, 128])
+    assert rtp_packet(mut state, first, b"", b"", 0).idr
+    assert rtp_packet(mut state, second, b"", b"", 100000000).end
+    let rr = rtcp_rr(1, mut state, 0, 0)
+    assert std.bytes.load_u32_be(rr, 20) == 0
+}
+
+test "RTCP compound stays within bounds under every single-byte change and truncation" {
+    let rtcp = rtcp_sr(1, std.u64.MAX, std.u32.MAX, std.u64.MAX, std.u64.MAX)
+    rtcp.push_bytes([129u8, 203, 0, 2, 0, 0, 0, 1, 2, 111, 107, 0])
+    for at in 0u64..rtcp.len() {
+        let old = rtcp.view_of()[at]
+        for value in 0u64..256u64 {
+            let b = rtcp.slice_mut(at, at + 1)
+            b[0] = value.to_u8()
+            for n in 0u64..=rtcp.len() {
+                if rtcp_packet(rtcp.view_of()[..n], true, .Some(1), 2) is .Some(e) {
+                    assert n >= 28 && e.sr && e.sender == 1
+                    if e.bye { assert n >= 36 }
+                }
+            }
+        }
+        let b = rtcp.slice_mut(at, at + 1)
+        b[0] = old
+    }
+    let .Some(report) = rtcp_packet(rtcp, true, .Some(1), 2) else { assert false; return }
+    assert report.sr && report.bye
+}

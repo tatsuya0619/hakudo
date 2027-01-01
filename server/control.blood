@@ -1,0 +1,151 @@
+namespace hakudo
+
+@derive(Copy, Show)
+priv enum Stage { Idle, Announced, RecordSetup, Recording, Described, PlaySetup, Waiting, Playing }
+
+priv struct Session {
+    stage: Stage = .Idle,
+    generation: u64 = 0,
+    id: str = "",
+    cseq: Option<u64> = .None,
+    rtp: u8 = 0,
+    rtcp: u8 = 0,
+    peer_ssrc: Option<u32> = .None,
+    until: u64,
+    report_at: u64 = 0,
+    wait_at: u64 = 0,
+    wait_after: u64 = 0,
+    recovering: bool = false,
+    frame: u64 = 0,
+}
+
+priv struct Publication {
+    owner: u64 = 0,
+    live: bool = false,
+    ssrc: u32 = 0,
+    video: Option<VideoSdp> = .None,
+    frame: u64 = 0,
+    last_input: u64 = 0,
+}
+
+priv fn is_source(s: Session) -> bool {
+    s.stage is .Announced | .RecordSetup | .Recording
+}
+
+priv fn is_reader(s: Session) -> bool {
+    s.stage is .Waiting | .Playing
+}
+
+priv fn status_text(status: u64) -> str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        415 => "Unsupported Media Type",
+        454 => "Session Not Found",
+        455 => "Method Not Valid in This State",
+        461 => "Unsupported Transport",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
+        505 => "RTSP Version Not Supported",
+        _ => "Internal Server Error",
+    }
+}
+
+priv fn session_setup(mut s: Session, req: Request, pub_id: u64) -> u64 needs { std.sys.Random } {
+    let record = s.stage is .Announced
+    if !record && !(s.stage is .Described) { return 455 }
+    if record != req.record { return 461 }
+    if req.path != (if record { "/live/streamid=0" } else { "/live/trackID=0" }) { return 404 }
+    if s.generation != pub_id { return 454 }
+    let .Ok(nonce) = try std.sys.Random.bytes(16) else { return 503 }
+    s.id = std.enc.hex_str(nonce)
+    s.stage = if record { .RecordSetup } else { .PlaySetup }
+    s.rtp = req.rtp
+    s.rtcp = req.rtcp
+    200
+}
+
+priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Request,
+    body: [u8]) -> u64 needs { std.sys.Random } {
+    if req.status != 200 { return req.status }
+    let .Some(n) = decimal(req.cseq) else { return 400 }
+    if s.cseq is .Some(last) && n <= last { return 400 }
+    s.cseq = .Some(n)
+    if !req.session.is_empty() && req.session != s.id { return 454 }
+    if req.method == "OPTIONS" { return 200 }
+    if req.method == "SETUP" { return session_setup(mut s, req, stream.owner) }
+    if req.path != "/live" { return 404 }
+    if req.method == "ANNOUNCE" {
+        if !(s.stage is .Idle) || stream.owner != 0 { return 455 }
+        let .Some(video) = parse_sdp(body) else { return 415 }
+        let .Ok(random) = try std.sys.Random.bytes(4) else { return 503 }
+        let ssrc = std.bytes.load_u32_be(random, 0)
+        stream = Publication { owner: token, video: .Some(move video), ssrc }
+        s.generation = token
+        s.stage = .Announced
+        return 200
+    }
+    if req.method == "DESCRIBE" {
+        if !(s.stage is .Idle | .Described) { return 455 }
+        if !stream.live { return 404 }
+        s.generation = stream.owner
+        s.stage = .Described
+        return 200
+    }
+    if s.id.is_empty() { return 455 }
+    if req.session != s.id || stream.owner != s.generation { return 454 }
+    match req.method {
+        "GET_PARAMETER" | "TEARDOWN" => 200,
+        "RECORD" if s.stage is .RecordSetup => {
+            stream.live = true
+            s.stage = .Recording
+            200
+        },
+        "PLAY" if s.stage is .PlaySetup && stream.live => {
+            s.stage = .Waiting
+            s.frame = stream.frame
+            s.wait_at = 0
+            s.wait_after = stream.last_input
+            200
+        },
+        _ => 455,
+    }
+}
+
+priv fn response(req: Request, status: u64, s: Session, stream: Publication, l: Limits) -> str {
+    let reply = "RTSP/1.0 $status ${status_text(status)}\r\n"
+    if !req.cseq.is_empty() { reply.push("CSeq: ${req.cseq}\r\n") }
+    if status == 200 {
+        if !s.id.is_empty() && (req.method == "SETUP" || !req.session.is_empty()) {
+            reply.push("Session: ${s.id}")
+            if req.method == "SETUP" { reply.push(";timeout=${(l.session_ns + SECOND - 1) / SECOND}") }
+            reply.push("\r\n")
+        }
+        match req.method {
+            "OPTIONS" => reply.push("Public: OPTIONS, ANNOUNCE, DESCRIBE, SETUP, RECORD, PLAY, GET_PARAMETER, TEARDOWN\r\n"),
+            "DESCRIBE" => {
+                if stream.video is .Some(video) {
+                    reply.push("Content-Base: rtsp://127.0.0.1:${l.port}/live/\r\nContent-Type: application/sdp\r\n")
+                    reply.push("Content-Length: ${video.text.len()}\r\n\r\n")
+                    reply.push(video.text)
+                    return reply
+                }
+            },
+            "SETUP" => {
+                reply.push("Transport: RTP/AVP/TCP;unicast;interleaved=${s.rtp}-${s.rtcp}")
+                if req.record {
+                    reply.push(";mode=record\r\n")
+                } else {
+                    let id = std.bytes.Bytes.with_capacity(4)
+                    id.push_u32_be(stream.ssrc)
+                    reply.push(";ssrc=${std.enc.hex_str_in(id.view_of(), .Upper)}\r\n")
+                }
+            },
+            "PLAY" => reply.push("Range: npt=0.000-\r\n"),
+            _ => {},
+        }
+    }
+    reply.push("Content-Length: 0\r\n\r\n")
+    reply
+}

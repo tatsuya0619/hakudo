@@ -1,0 +1,14 @@
+rtspAddress: 127.0.0.1:18554
+rtspTransports: [tcp]
+rtspEncryption: "no"
+udpMaxPayloadSize: 1452
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+moq: false
+paths:
+  live:
+    source: publisher
+    overridePublisher: false
+    alwaysAvailable: false

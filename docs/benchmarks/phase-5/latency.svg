@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 380" role="img" aria-labelledby="title desc">
+<title id="title">RTP relay latency for 1,000 normal viewers</title>
+<desc id="desc">The chart shows p99 and maximum latency in 5-minute windows over 2 hours after a 5-minute warm-up. The dashed line marks one frame period at 30 fps.</desc>
+<style>
+text {font: 16px sans-serif; fill:#24374a}
+.title {font-size:20px; font-weight:600}
+.bg {fill:#ffffff}
+.grid {stroke:#d6dfe6}
+.limit {stroke:#a04422; stroke-width:1.5; stroke-dasharray:6 4}
+.p99 {color:#007566}
+.peak {color:#455ab1}
+@media(prefers-color-scheme: dark){
+text {fill:#e4edf7}
+.bg {fill:#101c2b}
+.grid {stroke:#37465b}
+.limit {stroke:#fbb698}
+.p99 {color:#55dabe}
+.peak {color:#a8baff}
+}
+</style>
+<rect class="bg" width="900" height="380"/>
+<text x="24" y="35" class="title">Relay latency for 1,000 viewers</text>
+<text x="56" y="60" text-anchor="end">ms</text>
+<path d="M615 28h34" class="limit"/>
+<text x="660" y="34">One frame (33.33 ms)</text>
+<path class="grid" d="M68 318h792"/>
+<text x="55" y="323" text-anchor="end">0</text>
+<path class="grid" d="M68 258h792"/>
+<text x="55" y="263" text-anchor="end">10</text>
+<path class="grid" d="M68 198h792"/>
+<text x="55" y="203" text-anchor="end">20</text>
+<path class="grid" d="M68 138h792"/>
+<text x="55" y="143" text-anchor="end">30</text>
+<path class="grid" d="M68 78h792"/>
+<text x="55" y="83" text-anchor="end">40</text>
+<text x="68" y="346" text-anchor="middle">0</text>
+<text x="167" y="346" text-anchor="middle">15</text>
+<text x="266" y="346" text-anchor="middle">30</text>
+<text x="365" y="346" text-anchor="middle">45</text>
+<text x="464" y="346" text-anchor="middle">60</text>
+<text x="563" y="346" text-anchor="middle">75</text>
+<text x="662" y="346" text-anchor="middle">90</text>
+<text x="761" y="346" text-anchor="middle">105</text>
+<text x="860" y="346" text-anchor="middle">120</text>
+<text x="464" y="372" text-anchor="middle">Minutes after warm-up, in 5-minute windows</text>
+<path class="limit" d="M68 118.00h792"/>
+<g class="p99" fill="currentColor">
+<polyline fill="none" stroke="currentColor" stroke-width="2.5" points="84.5,238.21 117.5,237.92 150.5,238.24 183.5,238.30 216.5,238.03 249.5,238.76 282.5,238.52 315.5,238.10 348.5,238.64 381.5,238.88 414.5,238.51 447.5,238.11 480.5,238.36 513.5,237.91 546.5,238.09 579.5,238.69 612.5,237.85 645.5,238.64 678.5,238.09 711.5,238.06 744.5,238.04 777.5,238.45 810.5,239.22 843.5,238.35"/>
+<circle cx="84.5" cy="238.21" r="4"/>
+<circle cx="117.5" cy="237.92" r="4"/>
+<circle cx="150.5" cy="238.24" r="4"/>
+<circle cx="183.5" cy="238.30" r="4"/>
+<circle cx="216.5" cy="238.03" r="4"/>
+<circle cx="249.5" cy="238.76" r="4"/>
+<circle cx="282.5" cy="238.52" r="4"/>
+<circle cx="315.5" cy="238.10" r="4"/>
+<circle cx="348.5" cy="238.64" r="4"/>
+<circle cx="381.5" cy="238.88" r="4"/>
+<circle cx="414.5" cy="238.51" r="4"/>
+<circle cx="447.5" cy="238.11" r="4"/>
+<circle cx="480.5" cy="238.36" r="4"/>
+<circle cx="513.5" cy="237.91" r="4"/>
+<circle cx="546.5" cy="238.09" r="4"/>
+<circle cx="579.5" cy="238.69" r="4"/>
+<circle cx="612.5" cy="237.85" r="4"/>
+<circle cx="645.5" cy="238.64" r="4"/>
+<circle cx="678.5" cy="238.09" r="4"/>
+<circle cx="711.5" cy="238.06" r="4"/>
+<circle cx="744.5" cy="238.04" r="4"/>
+<circle cx="777.5" cy="238.45" r="4"/>
+<circle cx="810.5" cy="239.22" r="4"/>
+<circle cx="843.5" cy="238.35" r="4"/>
+<circle cx="410" cy="28.00" r="4"/>
+</g><text x="423" y="34">p99</text>
+<g class="peak" fill="currentColor">
+<polyline fill="none" stroke="currentColor" stroke-width="2.5" points="84.5,173.32 117.5,168.92 150.5,169.63 183.5,182.24 216.5,170.27 249.5,176.76 282.5,174.57 315.5,171.35 348.5,170.59 381.5,180.44 414.5,176.85 447.5,171.99 480.5,170.90 513.5,172.24 546.5,171.08 579.5,173.54 612.5,168.60 645.5,175.41 678.5,170.12 711.5,168.25 744.5,166.55 777.5,170.27 810.5,171.94 843.5,169.17"/>
+<rect x="81.0" y="169.82" width="7" height="7"/>
+<rect x="114.0" y="165.42" width="7" height="7"/>
+<rect x="147.0" y="166.13" width="7" height="7"/>
+<rect x="180.0" y="178.74" width="7" height="7"/>
+<rect x="213.0" y="166.77" width="7" height="7"/>
+<rect x="246.0" y="173.26" width="7" height="7"/>
+<rect x="279.0" y="171.07" width="7" height="7"/>
+<rect x="312.0" y="167.85" width="7" height="7"/>
+<rect x="345.0" y="167.09" width="7" height="7"/>
+<rect x="378.0" y="176.94" width="7" height="7"/>
+<rect x="411.0" y="173.35" width="7" height="7"/>
+<rect x="444.0" y="168.49" width="7" height="7"/>
+<rect x="477.0" y="167.40" width="7" height="7"/>
+<rect x="510.0" y="168.74" width="7" height="7"/>
+<rect x="543.0" y="167.58" width="7" height="7"/>
+<rect x="576.0" y="170.04" width="7" height="7"/>
+<rect x="609.0" y="165.10" width="7" height="7"/>
+<rect x="642.0" y="171.91" width="7" height="7"/>
+<rect x="675.0" y="166.62" width="7" height="7"/>
+<rect x="708.0" y="164.75" width="7" height="7"/>
+<rect x="741.0" y="163.05" width="7" height="7"/>
+<rect x="774.0" y="166.77" width="7" height="7"/>
+<rect x="807.0" y="168.44" width="7" height="7"/>
+<rect x="840.0" y="165.67" width="7" height="7"/>
+<rect x="499.5" y="24.50" width="7" height="7"/>
+</g><text x="516" y="34">Maximum</text>
+</svg>

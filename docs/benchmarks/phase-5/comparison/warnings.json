@@ -1,0 +1,52 @@
+[
+  {
+    "case": "mtx2-1000-slow",
+    "rep": 1,
+    "started": "2026-12-31T18:24:12+0900",
+    "reported_drops": 104507,
+    "warm_missing": 105457,
+    "measured_missing": 0,
+    "warnings": 957,
+    "last_warning_within_seconds_of_start": 5,
+    "by_second_jst": {
+      "2026/12/31 18:24:15": {
+        "messages": 950,
+        "reported_drops": 104423
+      },
+      "2026/12/31 18:24:16": {
+        "messages": 7,
+        "reported_drops": 84
+      }
+    },
+    "readers_with_warnings": 950,
+    "reader_drops_min": 39,
+    "reader_drops_median": 108.0,
+    "reader_drops_max": 222,
+    "server_log_sha256": "64a43f66bff4f74b883d0572ba3516c6d43a74fe360089e002731c4652bf31c2"
+  },
+  {
+    "case": "mtx2-1000-stop",
+    "rep": 5,
+    "started": "2026-12-31T19:43:50+0900",
+    "reported_drops": 108,
+    "warm_missing": 1058,
+    "measured_missing": 0,
+    "warnings": 3,
+    "last_warning_within_seconds_of_start": 4,
+    "by_second_jst": {
+      "2026/12/31 19:43:52": {
+        "messages": 1,
+        "reported_drops": 36
+      },
+      "2026/12/31 19:43:53": {
+        "messages": 2,
+        "reported_drops": 72
+      }
+    },
+    "readers_with_warnings": 3,
+    "reader_drops_min": 36,
+    "reader_drops_median": 36,
+    "reader_drops_max": 36,
+    "server_log_sha256": "6b225338cd148fb17ca6bce1b8f6612eb2a281e31e0b27733e01690ef9341941"
+  }
+]

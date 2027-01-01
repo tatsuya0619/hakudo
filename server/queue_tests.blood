@@ -1,0 +1,138 @@
+namespace hakudo
+
+priv fn test_packet(mut b: Budget, l: Limits) -> Packet {
+    let raw = [128u8, 224, 0, 1, 0, 0, 0, 33, 1, 2, 3, 4, 101, 128]
+    let .Some(p) = make_packet(mut b, l, raw, .Rtp, 0x11223344, 33, 2) else {
+        assert false
+        return Packet { body: Shared.new(std.bytes.Bytes.new()), wire: 0, kind: .Response }
+    }
+    p
+}
+
+test "partial TCP writes still reserve the whole block until completion" {
+    let b = Budget {}
+    let l = Limits { packets: 2, queue_bytes: 36, queue_ns: 10 }
+    let a = new_queue(l)
+    let z = new_queue(l)
+    let p = test_packet(mut b, l)
+    let cost = b.stream
+    assert cost == packet_cost(14)
+    let ref1 = retain_packet(mut b, p)
+    let ref2 = retain_packet(mut b, p)
+    enqueue(mut a, mut b, move ref1, 2, 1)
+    enqueue(mut z, mut b, move ref2, 4, 1)
+    enqueue(mut a, mut b, move p, 2, 2)
+    assert b.total == cost && b.refs == 3 && b.bodies == 1
+    advance(mut a, mut b, 2, 5)
+    assert a.bytes == 36 && a.count == 2 && a.rtp == 0
+    assert queue_limit(a, l, 0, 6) == "queue_packets"
+    advance(mut a, mut b, 16, 7)
+    assert a.rtp == 1 && a.octets == 2 && a.offset == 0
+    assert queue_limit(a, l, 17, 11) == "" && queue_limit(a, l, 18, 11) == ""
+    assert queue_limit(a, l, 19, 11) == "queue_bytes"
+    assert queue_limit(a, l, 18, 12) == "queue_timeout"
+    assert queue_limit(a, l, 18, 13) == "queue_timeout"
+    let next = test_packet(mut b, l)
+    enqueue(mut a, mut b, move next, 2, 11)
+    assert a.count == 2 && oldest(a) == 2
+    close_queue(move a, mut b, 13)
+    assert b.stream == cost && b.refs == 1 && b.queued == 1
+    close_queue(move z, mut b, 13)
+    assert b.total == 0 && b.stream == 0 && b.refs == 0 && b.bodies == 0 && b.queued == 0
+}
+
+test "wire output resumes inside the interleaving header or payload before control" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
+        let peer = std.sys.Net.connect(addr, .None)?
+        defer std.sys.Net.close_quiet(move peer)
+        let fd = std.sys.Net.accept_nonblocking(listener)?
+        defer std.sys.Net.close_quiet(move fd)
+        let l = Limits { packets: 2 }
+        let b = Budget {}
+        let expected = [36u8, 6, 0, 14, 128, 224, 0, 1, 0, 0, 0, 33, 17, 34, 51, 68, 101, 128]
+        for start in [0u64, 2, 4, 12] {
+            if start > 0 { std.sys.Net.send(fd, expected[..start])? }
+            let q = new_queue(l)
+            let now = std.sys.Clock.now()
+            let p = test_packet(mut b, l)
+            enqueue(mut q, mut b, move p, 6, now)
+            advance(mut q, mut b, start, now)
+            if make_packet(mut b, l, "response", .Response, 0, 0, 0) is .Some(r) {
+                enqueue(mut q, mut b, move r, 0, now)
+            } else { assert false }
+            assert flush(fd, mut q, mut b, l, b"") == "" && q.count == 0
+            assert q.sent == 26 && q.rtp == 1 && q.octets == 2
+            close_queue(move q, mut b, now)
+            let rx = std.bytes.Bytes.new()
+            while rx.len() < 26 { assert std.sys.Net.recv_upto(peer, mut rx, 26 - rx.len())? > 0 }
+            assert rx.view_of()[..18].eq(expected)
+            assert rx.view_of()[18..].eq("response")
+        }
+        assert b.refs == 0 && b.total == 0
+    }
+}
+
+test "batch writes preserve per-viewer channels and continue partway through a later block" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
+        let peer = std.sys.Net.connect(addr, .None)?
+        defer std.sys.Net.close_quiet(move peer)
+        let fd = std.sys.Net.accept_nonblocking(listener)?
+        defer std.sys.Net.close_quiet(move fd)
+        let l = Limits { packets: 3, frame_bytes: 51, frame_slots: allocated_slots<Packet>(3) }
+        let b = Budget {}
+        let f = new_frame(l)
+        let first = sample_rtp(11, 450, false, [124u8, 133, 128])
+        let last = sample_rtp(12, 450, true, [124u8, 69, 128, 17])
+        for packet in [first.view_of(), last.view_of()] {
+            if make_packet(mut b, l, packet, .Rtp, 0x10203040, 450, (packet.len - 12).to_u16()) is .Some(p) {
+                f.bytes += p.wire
+                f.packets.push(move p)
+            } else { assert false }
+        }
+        f.complete = true
+        for channel in [6u8, 2, 254, 6] {
+            let expected = std.bytes.Bytes.new()
+            expected.push_bytes([36u8, channel, 0, 15])
+            expected.push_bytes(first.view_of())
+            expected.push_bytes([36u8, channel, 0, 16])
+            expected.push_bytes(last.view_of())
+            expected.push_str("reply")
+            for start in [0u64, 19, 21, 23, 31, 38] {
+                let q = new_queue(l)
+                let s = Session { stage: .Playing, until: 0, rtp: channel }
+                let now = std.sys.Clock.now()
+                assert deliver(mut s, mut q, mut b, l, Publication { frame: 1 }, f, now) == ""
+                stage_frame(mut f.batch, f.packets, channel)
+                if start == 0 {
+                    assert flush(fd, mut q, mut b, l, f.batch.view_of()) == "" && q.count == 0
+                } else {
+                    assert (try std.sys.Net.send(fd, f.batch.view_of()[..start])).is_ok()
+                    advance(mut q, mut b, start, now)
+                    assert q.rtp == 1 && q.octets == 3 && q.pts == 450 && q.offset == start - 19
+                    assert q.count == 1 && q.bytes == 20 && b.refs == 3
+                    stage_frame(mut f.batch, f.packets, 8)
+                }
+                if make_packet(mut b, l, "reply", .Response, 0, 0, 0) is .Some(reply) {
+                    enqueue(mut q, mut b, move reply, 0, now)
+                } else { assert false }
+                assert flush(fd, mut q, mut b, l, b"") == "" && q.count == 0
+                assert q.sent == expected.len() && q.rtp == 2 && q.octets == 7 && q.last_rtp >= now
+                close_queue(move q, mut b, now)
+                let rx = std.bytes.Bytes.new()
+                while rx.len() < expected.len() {
+                    let received = try std.sys.Net.recv_upto(peer, mut rx, expected.len() - rx.len())
+                    if received is .Ok(n) { assert n > 0 } else { assert false }
+                }
+                assert rx.view_of().eq(expected.view_of())
+            }
+        }
+        close_frame(move f, mut b)
+        assert b.refs == 0 && b.total == 0
+    }
+}

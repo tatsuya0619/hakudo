@@ -1,0 +1,136 @@
+namespace hakudo
+
+test "RTSP methods, paths and CSeq use the publisher and viewer wire forms" {
+    let options = parse_request("OPTIONS * RTSP/1.0\r\nCSeq: 0001\r\n\r\n")
+    assert options.status == 200 && options.cseq == "0001" && options.path == "*"
+    for method in ["OPTIONS", "DESCRIBE", "RECORD", "PLAY", "GET_PARAMETER", "TEARDOWN"] {
+        let header = "$method rtsp://127.0.0.1:8554/live/ RTSP/1.0\r\ncSEQ:\t2 \r\nSession: Ab3_4;timeout=60\r\nContent-Length: 0\r\nUser-Agent: Lavf63.1.102\r\n\r\n"
+        let req = parse_request(header)
+        assert req.status == 200 && req.method == method && req.path == "/live"
+        assert req.session == "Ab3_4" && req.cseq == "2" && req.content_length == 0
+    }
+    let announce = parse_request("ANNOUNCE rtsp://127.0.0.1/live RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: 314\r\n\r\n")
+    assert announce.status == 200 && announce.path == "/live" && announce.content_length == 314
+    assert announce.method == "ANNOUNCE" && announce.session.is_empty()
+}
+
+test "RTSP reports unsupported methods, versions, targets and media types with CSeq" {
+    let method = parse_request("PAUSE /live RTSP/1.0\r\nCSeq: 13\r\n\r\n")
+    assert method.status == 501 && method.cseq == "13"
+    let version = parse_request("PLAY /live RTSP/2.0\r\nCSeq: 14\r\n\r\n")
+    assert version.status == 505 && version.cseq == "14"
+    let typ = parse_request("ANNOUNCE /live RTSP/1.0\r\nCSeq: 15\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\n")
+    assert typ.status == 415 && typ.cseq == "15"
+    for target in [
+        "/other",
+        "*",
+        "/live?key=1",
+        "/live/../live",
+        "rtsp://127.0.0.10/live",
+        "rtsp://127.0.0.1:65536/live",
+        "rtsp://127.0.0.1:0/live",
+        "rtsp://127.0.0.1:1@remote/live",
+        "rtsp://host/live",
+    ] {
+        let req = parse_request("DESCRIBE $target RTSP/1.0\r\nCSeq: 16\r\n\r\n")
+        assert req.status == 404 && req.cseq == "16"
+    }
+}
+
+test "RTSP rejects ambiguous framing, non-decimal numbers and repeated control fields" {
+    for header in [
+        "",
+        "OPTIONS * RTSP/1.0\r\n\r\n",
+        "OPTIONS * RTSP/1.0\nCSeq: 1\r\n\r\n",
+        "OPTIONS * RTSP/1.0\r\nCSeq: 1\n\r\n",
+        "OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n",
+        "OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\nCSeq: 2\r\n\r\n",
+        " OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n",
+        "OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nBroken\r\n\r\n",
+    ] {
+        assert parse_request(header).status == 400
+    }
+    for value in ["", "-1", "+1", "1 2", "1.0", "18446744073709551616", "0\r\ncseq: 1"] {
+        let req = parse_request("OPTIONS * RTSP/1.0\r\nCSeq: $value\r\n\r\n")
+        assert req.status == 400 && req.cseq.is_empty()
+    }
+    for field in [
+        "Content-Length: 1",
+        "Content-Length: 0\r\ncontent-length: 0",
+        "Session: ",
+        "Session: a b",
+        "Session: a;timeout=0",
+        "Session: a\r\nSession: b",
+        "Transport: A\r\nTransport: B",
+        "Transfer-Encoding: chunked",
+        " name: text",
+        "Bad Name: value",
+        "X: v\nTag: 1",
+        "X: v\rTag: 1",
+    ] {
+        assert parse_request("PLAY /live RTSP/1.0\r\nCSeq: 1\r\n$field\r\n\r\n").status == 400
+    }
+    let raw = std.bytes.of_str("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nX: tag\r\n\r\n")
+    for i in 0u64..raw.len() {
+        let original = raw[i]
+        for b in [0u8, 127, 255] {
+            raw[i] = b
+            assert parse_request(raw).status == 400
+        }
+        raw[i] = original
+    }
+}
+
+test "RTSP enforces 16 KiB including CRLF and 64 KiB before reading the SDP body" {
+    let prefix = "OPTIONS * RTSP/1.0\r\nCSeq: 9\r\nX: "
+    for n in [16383u64, 16384, 16385] {
+        let padding = "a".repeat(n - prefix.len() - 4)
+        let header = "$prefix$padding\r\n\r\n"
+        let req = parse_request(header)
+        assert req.status == (if n <= 16384 { 200u64 } else { 400u64 })
+    }
+    let start = "ANNOUNCE /live RTSP/1.0\r\nCSeq: 3\r\nContent-Type: Application/SDP\r\nContent-Length: "
+    for n in [65535u64, 65536] {
+        let req = parse_request("$start$n\r\n\r\n")
+        assert req.status == 200 && req.content_length == n && req.cseq == "3"
+    }
+    for n in ["65537", "0", "", "-1", "+1", "18446744073709551616", "1\r\nContent-Length: 1"] {
+        let req = parse_request("$start$n\r\n\r\n")
+        assert req.status == 400 && req.cseq == "3"
+    }
+}
+
+test "SETUP negotiates each connection's channel pair and quoted RECORD or PLAY" {
+    for mode in ["record", "\"RECORD\""] {
+        let req = parse_request("SETUP rtsp://127.0.0.1:8554/live/streamid=0 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1;mode=$mode\r\n\r\n")
+        assert req.status == 200 && req.path == "/live/streamid=0"
+        assert req.record && req.rtp == 0 && req.rtcp == 1
+    }
+    for suffix in ["", ";mode=play", ";mode=\"PLAY\""] {
+        let req = parse_request("SETUP /live/trackID=0 RTSP/1.0\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP; interleaved=254-255; unicast$suffix\r\n\r\n")
+        assert req.status == 200 && req.path == "/live/trackID=0"
+        assert !req.record && req.rtp == 254 && req.rtcp == 255
+    }
+}
+
+test "SETUP rejects UDP, alternate destinations, invalid modes and channel overflow" {
+    let start = "SETUP /live/trackID=0 RTSP/1.0\r\nCSeq: 3\r\n"
+    assert parse_request("$start\r\n").status == 461
+    for spec in [
+        "",
+        "RTP/AVP;unicast;interleaved=0-1",
+        "RTP/AVP/TCP;multicast;interleaved=0-1",
+        "RTP/AVP/TCP;unicast;interleaved=0-1;destination=127.0.0.1",
+        "RTP/AVP/TCP;unicast;interleaved=0-1;mode=PLAY,RECORD",
+        "RTP/AVP/TCP;unicast;unicast;interleaved=0-1",
+        "RTP/AVP/TCP;unicast;interleaved=0-1;interleaved=2-3",
+        "RTP/AVP/TCP;unicast",
+    ] {
+        let req = parse_request("${start}Transport: $spec\r\n\r\n")
+        assert req.status == 461 && req.cseq == "3"
+    }
+    for channels in ["", "1", "-1", "2-2", "3-2", "2-4", "+0-1", "255-256", "256-257", "18446744073709551615-0"] {
+        let req = parse_request("${start}Transport: RTP/AVP/TCP;unicast;interleaved=$channels\r\n\r\n")
+        assert req.status == 461 && req.cseq == "3"
+    }
+}

@@ -1,0 +1,47 @@
+{
+  "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "input_sha256": "3109ca070e2ebb6f337aac7daa6a8ad28d828d70d7e306f3ef3e9b155bcae579",
+  "first_omitted": 212,
+  "trials": [
+    {
+      "restart_at": 600,
+      "omitted_packets": 2937,
+      "consecutive_seq": false,
+      "expected": 120,
+      "matched": 120,
+      "continuous": true,
+      "unmatched": 0,
+      "bad_cseq": 0
+    },
+    {
+      "restart_at": 600,
+      "omitted_packets": 2937,
+      "consecutive_seq": true,
+      "expected": 120,
+      "matched": 120,
+      "continuous": true,
+      "unmatched": 0,
+      "bad_cseq": 0
+    },
+    {
+      "restart_at": 660,
+      "omitted_packets": 3387,
+      "consecutive_seq": false,
+      "expected": 60,
+      "matched": 0,
+      "continuous": false,
+      "unmatched": 45,
+      "bad_cseq": 1
+    },
+    {
+      "restart_at": 660,
+      "omitted_packets": 3387,
+      "consecutive_seq": true,
+      "expected": 60,
+      "matched": 60,
+      "continuous": true,
+      "unmatched": 0,
+      "bad_cseq": 0
+    }
+  ]
+}

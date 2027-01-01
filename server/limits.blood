@@ -1,0 +1,130 @@
+namespace hakudo
+
+priv const MS: u64 = 1_000_000
+priv const SECOND: u64 = 1_000_000_000
+
+priv struct Limits {
+    port: u16 = 8554,
+    connections: u64 = 1024,
+    packets: u64 = 128,
+    queue_bytes: u64 = 131072,
+    queue_ns: u64 = 250_000_000,
+    frame_bytes: u64 = 131072,
+    idr_ns: u64 = 3_000_000_000,
+    stream_bytes: u64 = 33554432,
+    process_bytes: u64 = 67108864,
+    header_bytes: u64 = 16384,
+    sdp_bytes: u64 = 65536,
+    rtp_bytes: u64 = 1452,
+    rtcp_bytes: u64 = 4096,
+    request_ns: u64 = 5_000_000_000,
+    publisher_ns: u64 = 10_000_000_000,
+    session_ns: u64 = 60_000_000_000,
+    report_ns: u64 = 10_000_000_000,
+    send_buffer: u64 = 0,
+    resync: bool = false,
+    peer_slots: u64 = 0,
+    queue_slots: u64 = 0,
+    frame_slots: u64 = 0,
+}
+
+priv fn usage() -> str {
+    let text = "hakudo [--port 8554] [--max-connections 1024] [--send-buffer 0]\n"
+    text.push("       [--queue-packets 128] [--queue-bytes 131072] [--queue-ms 250] [--resync 0]\n")
+    text.push("       [--frame-bytes 131072] [--idr-ms 3000] [--rtcp-ms 10000]\n")
+    text.push("       [--stream-bytes 33554432] [--process-bytes 67108864]\n")
+    text.push("       [--header-bytes 16384] [--sdp-bytes 65536] [--rtp-bytes 1452] [--rtcp-bytes 4096]\n")
+    text.push("       [--request-ms 5000] [--publisher-ms 10000] [--session-ms 60000]\n")
+    text.push("RTSP/TCP on 127.0.0.1 only. Use --port 0 to select a free port.\n")
+    text.push("--max-connections counts the publisher, viewers and pending connections (default 1024).\n")
+    text.push("The soft file descriptor limit minus 16 caps connections. Memory may limit them further.\n")
+    text.push("--process-bytes includes --stream-bytes. Both must be positive and at most 1 GiB.\n")
+    text.push("On macOS, --resync 1 skips unsent frames and resumes at the next IDR when possible.\n")
+    text
+}
+
+priv fn configure(mut l: Limits, flag: str, value: u64) -> bool {
+    if flag == "--port" && value <= 65535 { l.port = value.to_u16(); return true }
+    if flag == "--send-buffer" && value <= 1048576 { l.send_buffer = value; return true }
+    if flag == "--resync" && value <= 1 {
+        l.resync = value == 1
+        return !l.resync || std.os.target() is .MacOs
+    }
+    if value == 0 { return false }
+    match flag {
+        "--max-connections" => l.connections = value,
+        "--queue-packets" if value <= 4096 => l.packets = value,
+        "--queue-bytes" if value <= 4194304 => l.queue_bytes = value,
+        "--frame-bytes" if value >= 17 && value <= 1048576 => l.frame_bytes = value,
+        "--stream-bytes" if value <= 1073741824 => l.stream_bytes = value,
+        "--process-bytes" if value <= 1073741824 => l.process_bytes = value,
+        "--header-bytes" if value <= 16384 => l.header_bytes = value,
+        "--sdp-bytes" if value <= 65536 => l.sdp_bytes = value,
+        "--rtp-bytes" if value <= 1452 => l.rtp_bytes = value,
+        "--rtcp-bytes" if value <= 4096 => l.rtcp_bytes = value,
+        "--queue-ms" if value <= 60000 => l.queue_ns = value * MS,
+        "--idr-ms" if value <= 60000 => l.idr_ns = value * MS,
+        "--request-ms" if value <= 60000 => l.request_ns = value * MS,
+        "--publisher-ms" if value <= 60000 => l.publisher_ns = value * MS,
+        "--session-ms" if value <= 3600000 => l.session_ns = value * MS,
+        "--rtcp-ms" if value <= 60000 => l.report_ns = value * MS,
+        _ => return false,
+    }
+    true
+}
+
+priv fn settings(args: Vec<str>, fds: u64) -> Option<Limits> {
+    let result = Limits {}
+    let n: u64 = 0
+    while n < args.len() {
+        if n + 1 == args.len() { return .None }
+        let parsed: Option<u64> = try std.num.parse_u64(args[n + 1])
+        let value = parsed?
+        if !configure(mut result, args[n], value) { return .None }
+        n += 2
+    }
+    if fds < 17 || result.process_bytes < result.stream_bytes { return .None }
+    result.connections = std.num.min(result.connections, fds - 16)
+    .Some(move result)
+}
+
+test "connection limit uses the requested count and available file descriptors" {
+    let .Some(defaults) = settings([], 20000) else { assert false; return }
+    assert defaults.connections == 1024
+    assert defaults.stream_bytes == 33554432 && defaults.process_bytes == 67108864
+    let .Some(large) = settings(["--max-connections", "10000"], 20000) else { assert false; return }
+    assert large.connections == 10000
+    assert large.stream_bytes == defaults.stream_bytes && large.process_bytes == defaults.process_bytes
+    let .Some(capped) = settings(["--max-connections", "10000"], 4096) else { assert false; return }
+    assert capped.connections == 4080
+}
+
+test "connection limit accepts positive u64 values only" {
+    let .Some(l) = settings(["--max-connections", "18446744073709551615"], std.u64.MAX) else { assert false; return }
+    assert l.connections == std.u64.MAX - 16
+    for value in ["0", "-1", "1.5", "18446744073709551616"] {
+        assert settings(["--max-connections", value.clone()], 81) is .None
+    }
+}
+
+test "limits reserve file descriptors and reject overflow before conversion" {
+    let .Some(l) = settings(["--port", "0", "--rtp-bytes", "1452"], 81) else { assert false; return }
+    assert l.connections == 65 && l.port == 0
+    assert settings(["--rtp-bytes", "1453"], 81) is .None
+    assert settings(["--port", "65536"], 81) is .None
+    assert settings(["--port", "-1"], 81) is .None
+    assert settings(["--process-bytes", "33554431"], 81) is .None
+    assert settings(["--process-bytes", "1073741825"], 81) is .None
+    assert settings(["--queue-ms", "18446744073709551615"], 81) is .None
+    assert settings(["--queue-ms"], 81) is .None
+    assert settings([], 16) is .None
+    assert settings(["--listen", "0.0.0.0"], 81) is .None
+    assert !l.resync
+    assert settings(["--resync", "2"], 81) is .None
+    let .Some(off) = settings(["--resync", "0"], 81) else { assert false; return }
+    assert !off.resync
+    if std.os.target() is .MacOs {
+        let .Some(on) = settings(["--resync", "1"], 81) else { assert false; return }
+        assert on.resync
+    }
+}

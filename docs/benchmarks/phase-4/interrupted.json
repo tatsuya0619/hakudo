@@ -1,0 +1,764 @@
+{
+  "servers": [
+    "mtx1",
+    "cut",
+    "resume",
+    "mtx2",
+    "snd64",
+    "snd256"
+  ],
+  "modes": [
+    "slow",
+    "stop",
+    "planned"
+  ],
+  "source_sha256": {
+    "recovery.py": "2042638cb2e8078bcfcc10151ba555eb4a317c3f33738648e2762f068cd3d4c7",
+    "viewers.go": "7e7d20c98686db8c0fd5a5e8d56eeee663fecd5e39119a26b24308f34de4ccd5",
+    "wire.py": "cbceb02589d4c513649486bc2b567db94c76b535d2d12b8928f4323073d756b3"
+  },
+  "start": "2026-12-30T17:26:37+0900",
+  "input_sha256": "3109ca070e2ebb6f337aac7daa6a8ad28d828d70d7e306f3ef3e9b155bcae579",
+  "sdp_sha256": "b4d526c0bb661cc8fc5897a78797f047202b793dc8db852aa92985ffc0a9a27e",
+  "binary_sha256": {
+    "myaku": "59afefb7065deed27e48cfe68f5f2b499c1ad7d85adbaaf17e8ddad277373033",
+    "mediamtx": "6bb0fd294f2b7b22a820771ab9c92918fdcc7bd8341b7adcc84fa613f211ca28"
+  },
+  "ffmpeg": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "viewers_sha256": "668955fa50885cc52f8c7603a8412d25808e520f6a2cba59d049fba77fcaccc0",
+  "reference_sha256": "281335f631d2482d6513606c52e56644f427daeb08a5f934d8e1c9b07520297f",
+  "retry_seconds": 0.1,
+  "resume_after": 20,
+  "attempt_limit": 1,
+  "rounds": 5,
+  "live": 5,
+  "rows": [
+    {
+      "rep": 1,
+      "server": "mtx1",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 16.307166105809014,
+      "send_lag_ms": 12.601166664776287,
+      "resume_host_pct": [
+        36.19942196531792,
+        20.751988430947215,
+        23.886048210372536,
+        18.2987848463188
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 49
+    },
+    {
+      "rep": 1,
+      "server": "cut",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.258246623865398,
+      "send_lag_ms": 14.291250030510128,
+      "resume_host_pct": [
+        19.25872093023256,
+        12.409288824383164,
+        15.877640203932993,
+        17.004341534008685
+      ],
+      "affected": 50,
+      "retries": 50,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "resume",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 16.656514757184784,
+      "send_lag_ms": 12.235041342986364,
+      "resume_host_pct": [
+        27.854545454545455,
+        15.7319737800437,
+        16.461203770848442,
+        15.869565217391305
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "mtx2",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 24.627531945761955,
+      "send_lag_ms": 11.294125003040278,
+      "resume_host_pct": [
+        48.21958456973294,
+        28.7381473377097,
+        30.571847507331377,
+        29.013254786450663
+      ],
+      "affected": 50,
+      "retries": 2,
+      "fresh": 50,
+      "continuous_to_end": 45
+    },
+    {
+      "rep": 1,
+      "server": "snd64",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.32964448748098,
+      "send_lag_ms": 11.393124695555201,
+      "resume_host_pct": [
+        25.56445739257101,
+        22.14960058097313,
+        16.654492330168004,
+        17.49819233550253
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "snd256",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.7733499377335,
+      "send_lag_ms": 12.737417011521757,
+      "resume_host_pct": [
+        36.02347762289068,
+        14.16058394160584,
+        15.99713055954089,
+        15.889212827988338
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 48
+    },
+    {
+      "rep": 1,
+      "server": "mtx1",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 14.716658861125651,
+      "send_lag_ms": 12.4447499983944,
+      "resume_host_pct": [
+        34.013109978150034,
+        14.648295866569978,
+        18.373275236020334,
+        17.528735632183906
+      ],
+      "affected": 50,
+      "retries": 50,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "cut",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 13.044801726762044,
+      "send_lag_ms": 18.66149967342423,
+      "resume_host_pct": [
+        28.780131482834186,
+        12.346570397111913,
+        15.808556925308194,
+        15.850986121256392
+      ],
+      "affected": 50,
+      "retries": 50,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "resume",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 13.865743944636678,
+      "send_lag_ms": 12.327792006544769,
+      "resume_host_pct": [
+        30.76358296622614,
+        16.594516594516595,
+        16.122004357298476,
+        16.034985422740526
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "mtx2",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 24.222563101380562,
+      "send_lag_ms": 10.92862500809133,
+      "resume_host_pct": [
+        41.58706833210874,
+        27.306002928257687,
+        30.994152046783626,
+        28.19383259911894
+      ],
+      "affected": 50,
+      "retries": 44,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "snd64",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 13.271178000331988,
+      "send_lag_ms": 12.926083333635319,
+      "resume_host_pct": [
+        28.98761835396941,
+        15.468409586056644,
+        16.01164483260553,
+        16.124367317425886
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "snd256",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 14.870814987123037,
+      "send_lag_ms": 12.294541658288693,
+      "resume_host_pct": [
+        38.81578947368421,
+        17.11385061638869,
+        16.55773420479303,
+        16.157205240174672
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 1,
+      "server": "mtx1",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 4.583753634367769,
+      "send_lag_ms": 10.097999998833984,
+      "resume_host_pct": [
+        4.93915533285612,
+        4.62962962962963,
+        4.656160458452722,
+        5.455850681981335
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 1,
+      "server": "cut",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 5.24723400468662,
+      "send_lag_ms": 10.2297920093406,
+      "resume_host_pct": [
+        4.011461318051576,
+        4.620938628158845,
+        4.785714285714286,
+        4.483985765124555
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 1,
+      "server": "resume",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 5.152315130661763,
+      "send_lag_ms": 10.103667337292066,
+      "resume_host_pct": [
+        4.2660882140274765,
+        4.890148830616584,
+        4.291845493562231,
+        4.93915533285612
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 1,
+      "server": "mtx2",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 5.1800866314602745,
+      "send_lag_ms": 10.21012500859797,
+      "resume_host_pct": [
+        5.236728837876614,
+        5.6875449964002875,
+        4.761904761904762,
+        4.946236559139785
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 1,
+      "server": "snd64",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 5.383520199323723,
+      "send_lag_ms": 10.09591635859941,
+      "resume_host_pct": [
+        11.92005710206995,
+        4.444444444444445,
+        8.0,
+        6.782106782106782
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 1,
+      "server": "snd256",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 13.74269872802206,
+      "send_lag_ms": 11.268208662901458,
+      "resume_host_pct": [
+        13.691756272401435,
+        30.97787294789436,
+        30.857142857142858,
+        31.214285714285715
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 2,
+      "server": "snd256",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 10.885625278148643,
+      "send_lag_ms": 10.177458985708654,
+      "resume_host_pct": [
+        12.714285714285714,
+        12.741589119541876,
+        11.45311381531854,
+        12.025769506084467
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 2,
+      "server": "snd64",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 9.549244784711712,
+      "send_lag_ms": 10.189208689068252,
+      "resume_host_pct": [
+        7.708779443254818,
+        10.959885386819485,
+        10.951008645533141,
+        8.522727272727273
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 2,
+      "server": "mtx2",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 8.91850181041135,
+      "send_lag_ms": 10.319875345643048,
+      "resume_host_pct": [
+        9.03225806451613,
+        9.142857142857142,
+        9.0,
+        9.612625538020087
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 2,
+      "server": "resume",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 10.02225189141077,
+      "send_lag_ms": 10.492249663609954,
+      "resume_host_pct": [
+        7.725321888412017,
+        8.960573476702509,
+        14.428571428571429,
+        8.732999284180387
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 2,
+      "server": "cut",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 11.430181850544365,
+      "send_lag_ms": 10.246333025861531,
+      "resume_host_pct": [
+        11.151079136690647,
+        12.455516014234876,
+        12.437455325232309,
+        11.566091954022989
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 2,
+      "server": "mtx1",
+      "mode": "planned",
+      "regular": 0,
+      "host_pct": 12.774729348954471,
+      "send_lag_ms": 10.272083018207923,
+      "resume_host_pct": [
+        12.168933428775949,
+        11.596277738010022,
+        11.802575107296137,
+        10.832137733142037
+      ],
+      "affected": 1,
+      "retries": 1,
+      "fresh": 1,
+      "continuous_to_end": 1
+    },
+    {
+      "rep": 2,
+      "server": "snd256",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 14.11562742274892,
+      "send_lag_ms": 11.37537533844224,
+      "resume_host_pct": [
+        33.64825581395349,
+        17.092768444119795,
+        16.67864845434939,
+        16.545189504373177
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "snd64",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 13.400863500498174,
+      "send_lag_ms": 12.859583351140458,
+      "resume_host_pct": [
+        28.55061908230153,
+        16.014492753623188,
+        19.272727272727273,
+        18.822674418604652
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "mtx2",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 28.969172827451526,
+      "send_lag_ms": 12.668292026500438,
+      "resume_host_pct": [
+        46.986201888162675,
+        33.40724316334072,
+        51.12400290065265,
+        34.660766961651916
+      ],
+      "affected": 50,
+      "retries": 42,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "resume",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 20.882255206025697,
+      "send_lag_ms": 11.82187467735929,
+      "resume_host_pct": [
+        35.03277494537509,
+        18.32116788321168,
+        18.547807332854063,
+        19.413919413919412
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "cut",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 18.5691741188848,
+      "send_lag_ms": 12.422625683637278,
+      "resume_host_pct": [
+        32.34227701232778,
+        13.858497447118891,
+        21.818181818181817,
+        22.58533042846768
+      ],
+      "affected": 50,
+      "retries": 50,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "mtx1",
+      "mode": "stop",
+      "regular": 4301600,
+      "host_pct": 17.307480445080973,
+      "send_lag_ms": 10.04699932721742,
+      "resume_host_pct": [
+        36.2844702467344,
+        14.461315979754158,
+        22.054597701149426,
+        21.67630057803468
+      ],
+      "affected": 50,
+      "retries": 50,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "snd256",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.794725627473227,
+      "send_lag_ms": 12.014958679596788,
+      "resume_host_pct": [
+        36.43013899049012,
+        13.923132704858594,
+        15.56842867487328,
+        18.618181818181817
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "snd64",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.409166389903687,
+      "send_lag_ms": 12.339500673501647,
+      "resume_host_pct": [
+        25.324675324675326,
+        15.858073859522085,
+        15.563636363636364,
+        16.302765647743815
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "mtx2",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 25.547710083447296,
+      "send_lag_ms": 11.591583364253921,
+      "resume_host_pct": [
+        45.46773023930384,
+        34.487840825350034,
+        33.06510607168983,
+        29.077490774907748
+      ],
+      "affected": 50,
+      "retries": 7,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "resume",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.231671878891872,
+      "send_lag_ms": 10.571417026220331,
+      "resume_host_pct": [
+        29.081632653061224,
+        15.962099125364432,
+        16.063675832127352,
+        16.835994194484762
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "cut",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.841385798882063,
+      "send_lag_ms": 10.336750673982209,
+      "resume_host_pct": [
+        28.279883381924197,
+        14.727011494252874,
+        26.52173913043478,
+        15.777940102264427
+      ],
+      "affected": 50,
+      "retries": 50,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 2,
+      "server": "mtx1",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 15.555555555555555,
+      "send_lag_ms": 10.164333650998003,
+      "resume_host_pct": [
+        35.81327498176513,
+        17.795389048991353,
+        17.91907514450867,
+        17.429193899782135
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 49
+    },
+    {
+      "rep": 3,
+      "server": "mtx1",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 15.691518694165655,
+      "send_lag_ms": 11.097542010247707,
+      "resume_host_pct": [
+        37.956204379562045,
+        18.148951554591466,
+        22.366522366522368,
+        18.1294964028777
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 48
+    },
+    {
+      "rep": 3,
+      "server": "cut",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 12.578511939348662,
+      "send_lag_ms": 10.847958670151314,
+      "resume_host_pct": [
+        17.98404641044235,
+        11.86196980589504,
+        15.686274509803921,
+        16.472303206997086
+      ],
+      "affected": 50,
+      "retries": 50,
+      "fresh": 50,
+      "continuous_to_end": 50
+    },
+    {
+      "rep": 3,
+      "server": "resume",
+      "mode": "slow",
+      "regular": 4301600,
+      "host_pct": 13.569076671923854,
+      "send_lag_ms": 11.504707675580761,
+      "resume_host_pct": [
+        29.004329004329005,
+        16.64222873900293,
+        18.305814788226847,
+        16.835994194484762
+      ],
+      "affected": 50,
+      "retries": 0,
+      "fresh": 50,
+      "continuous_to_end": 50
+    }
+  ],
+  "interrupted": {
+    "trial": 40,
+    "rep": 3,
+    "server": "mtx2",
+    "mode": "slow",
+    "regular_readers": 950,
+    "regular_received": null,
+    "receiver_error": "missing packet",
+    "regular_sessions_reporting_drops": 1,
+    "reader_ordinal": 895,
+    "reported_drops_by_second_jst": {
+      "17:47:16": 10,
+      "17:47:17": 244,
+      "17:47:18": 232,
+      "17:47:19": 226,
+      "17:47:20": 229,
+      "17:47:21": 215,
+      "17:47:22": 236,
+      "17:47:23": 221,
+      "17:47:24": 229,
+      "17:47:25": 225
+    },
+    "reported_drops": 2067,
+    "server_reason": "write tcp: i/o timeout"
+  }
+}

@@ -1,0 +1,136 @@
+namespace hakudo
+
+priv struct VideoSdp {
+    text: str,
+    sps: std.bytes.Bytes,
+    pps: std.bytes.Bytes,
+}
+
+priv fn sdp_origin(line: str) -> bool {
+    let parts = line.splitn(" ", 7)
+    parts.len() == 6 && parts[0].starts_with("o=") && parts[0].len() > 2
+        && decimal(parts[1]).is_some() && decimal(parts[2]).is_some()
+        && parts[3] == "IN" && parts[4] == "IP4"
+        && (parts[5] == "127.0.0.1" || parts[5] == "0.0.0.0")
+}
+
+priv fn sdp_preamble(body: [u8], mut at: u64) -> bool {
+    if control_line(body, mut at) != .Some("v=0") { return false }
+    let .Some(origin) = control_line(body, mut at) else { return false }
+    if !sdp_origin(origin) { return false }
+    let .Some(name) = control_line(body, mut at) else { return false }
+    if !name.starts_with("s=") || name.len() == 2 { return false }
+    let .Some(address) = control_line(body, mut at) else { return false }
+    if address != "c=IN IP4 127.0.0.1" && address != "c=IN IP4 0.0.0.0" { return false }
+    control_line(body, mut at) == .Some("t=0 0")
+}
+
+priv fn parameter_set(encoded: str, kind: u8) -> Option<std.bytes.Bytes> {
+    let .Ok(nal) = try std.enc.base64_decode_vec(encoded, .Standard) else { return .None }
+    if nal.len() < 2 || (kind == 7 && nal.len() < 5) { return .None }
+    if (nal[0] & 128) != 0 || (nal[0] & 96) == 0 || (nal[0] & 31) != kind { return .None }
+    .Some(std.bytes.Bytes.from_vec(move nal))
+}
+
+// Read only the leading SPS and PPS IDs as ue(v) values in the range 0..255.
+priv fn parameter_id(data: [u8], mut bit: u64) -> Option<u64> {
+    let first = bit
+    while bit < data.len * 8 && data[bit / 8] & (128u8 >> (bit % 8).to_u8()) == 0 {
+        bit += 1
+        if bit - first > 8 { return .None }
+    }
+    let end = bit + 1 + bit - first
+    if end > data.len * 8 { return .None }
+    let value = 0u64
+    while bit < end {
+        value = value * 2 + ((data[bit / 8] >> (7 - bit % 8).to_u8()) & 1).to_u64()
+        bit += 1
+    }
+    if value > 256 { return .None }
+    .Some(value - 1)
+}
+
+priv fn parameter_bits(data: [u8]) -> u64 {
+    let end = data.len * 8
+    let tail = data[data.len - 1]
+    if tail == 0 { return 0 }
+    while tail & 1 == 0 {
+        tail = tail >> 1
+        end -= 1
+    }
+    end - 1
+}
+
+priv fn matching_ids(sps: [u8], pps: [u8]) -> bool {
+    let s = 32u64
+    let p = 8u64
+    let .Some(id) = parameter_id(sps, mut s) else { return false }
+    if id > 31 || parameter_id(pps, mut p).is_none() { return false }
+    if parameter_id(pps, mut p) != .Some(id) { return false }
+    // H.264 7.3.2.1.1 and 7.3.2.2 set these minimum lengths between the IDs and rbsp_stop_one_bit.
+    parameter_bits(sps) >= s + 11 && parameter_bits(pps) >= p + 14
+}
+
+priv fn video_parameters(fmtp: str) -> Option<VideoSdp> {
+    let parameters = fmtp.splitn(";", 4)
+    if parameters.len() > 3 { return .None }
+    let mode = false
+    let sets = ""
+    let profile = ""
+    for parameter in parameters {
+        let .Ok(pair) = try parameter.trim_view().split_once("=") else { return .None }
+        if pair.after.is_empty() { return .None }
+        match pair.before {
+            "packetization-mode" if !mode && pair.after == "1" => { mode = true },
+            "sprop-parameter-sets" if sets.is_empty() => { sets = pair.after },
+            "profile-level-id" if profile.is_empty() && pair.after.len() == 6 => { profile = pair.after },
+            _ => { return .None },
+        }
+    }
+    if !mode { return .None }
+    let .Ok(pair) = try sets.split_once(",") else { return .None }
+    let .Some(sps) = parameter_set(pair.before, 7) else { return .None }
+    let .Some(pps) = parameter_set(pair.after, 8) else { return .None }
+    if !matching_ids(sps.view_of(), pps.view_of()) { return .None }
+    let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
+    text.push("m=video 0 RTP/AVP 96\r\na=control:trackID=0\r\na=rtpmap:96 H264/90000\r\n")
+    text.push("a=fmtp:96 packetization-mode=1; ")
+    if !profile.is_empty() {
+        let .Ok(id) = try std.enc.hex_decode_vec(profile) else { return .None }
+        if !sps.view_of()[1..4].eq(id) { return .None }
+        text.push("profile-level-id=$profile; ")
+    }
+    text.push("sprop-parameter-sets=$sets\r\n")
+    .Some(VideoSdp { text, sps, pps })
+}
+
+priv fn parse_sdp(body: [u8]) -> Option<VideoSdp> {
+    let at = 0u64
+    if body.len > 65536 || !sdp_preamble(body, mut at) { return .None }
+    let video = false
+    let rtpmap = false
+    let control = false
+    let fmtp = ""
+    while at < body.len {
+        let .Some(line) = control_line(body, mut at) else { return .None }
+        if !video {
+            if line.starts_with("a=tool:") || line == "a=control:*" { continue }
+            if line != "m=video 0 RTP/AVP 96" { return .None }
+            video = true
+        } else if line.starts_with("b=AS:") || line.starts_with("a=framerate:") {
+            continue
+        } else if line == "a=control:streamid=0" && !control {
+            control = true
+        } else if line == "a=rtpmap:96 H264/90000" && !rtpmap {
+            rtpmap = true
+        } else if fmtp.is_empty() {
+            let .Ok(parameters) = try line.strip_prefix("a=fmtp:96 ") else { return .None }
+            if parameters.is_empty() { return .None }
+            fmtp = parameters
+        } else {
+            return .None
+        }
+    }
+    if !control || !rtpmap || fmtp.is_empty() { return .None }
+    video_parameters(fmtp)
+}

@@ -1,0 +1,128 @@
+namespace probe
+
+priv fn udp_poll() needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let rx = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+    defer std.sys.Net.close_quiet(move rx)
+    let tx = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+    defer std.sys.Net.close_quiet(move tx)
+    let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(rx)?)
+    std.sys.Net.set_nonblocking(rx, true)?
+    let poll = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poll) }
+    let events: Vec<std.sys.PollEvent> = []
+    let tag = std.sys.Token { raw: 7 }
+    std.sys.Poll.register_fd(mut poll, rx.borrow(), tag, std.sys.Interest.of(.Readable))?
+    assert std.sys.Poll.wait(mut poll, mut events, .Some(0))? == 0
+    let sent = std.sys.Net.send_to(tx, addr, b"probe")?
+    assert sent == 5
+    let count = std.sys.Poll.wait(mut poll, mut events, .Some(2_000_000_000))?
+    assert count == 1 && events[0].token == tag && events[0].readable
+    let data = std.bytes.Bytes.new()
+    let datagram = std.sys.Net.recv_from(rx, mut data, 32)?
+    assert datagram.len == sent && data.view_of().eq(b"probe")
+    std.sys.Poll.deregister_fd(mut poll, rx.borrow())?
+}
+
+priv fn child_process() needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(std.sys.command("/bin/cat"), std.sys.SpawnOptions.piped())?
+    let result = try observe(mut child)
+    if result is .Err(e) {
+        child.abort()
+        fail e
+    }
+    let output = child.close()?
+    assert output.stdout == "probe\n" && output.stderr == ""
+}
+
+priv fn observe(mut child: std.sys.IoChild) needs { std.sys.Process } fails { std.sys.IoError } {
+    let before = child.try_wait()?
+    assert before is .None
+    child.write_all("probe\n")?
+    child.close_stdin()
+    let after = child.wait_within(2_000_000_000)?
+    assert after is .Some(std.sys.Exit.Code { code: 0 })
+}
+
+priv fn worker() -> bool needs { std.tasks.Tasks } {
+    let caller = std.perf.thread_id()
+    let queue = std.sync.Channel.new<Shared<std.bytes.Bytes>>(1)
+    let bytes = std.bytes.Bytes.zeroed(SIZE)
+    let root = Shared.new(move bytes)
+    let ready = std.sync.Channel.new<u64>(1)
+    defer ready.release()
+    let other = scope {
+        let task = fork {
+            let item = root.share()
+            match move queue.try_send(move item) {
+                .Ok(_) => {},
+                .Err(.Full(item)) => { Shared.release(move item); assert false },
+                .Err(.Closed(item)) => { Shared.release(move item); assert false },
+            }
+            let signaled = ready.try_send(std.perf.thread_id())
+            assert signaled.is_ok()
+        }
+        let signaled = ready.recv_timeout(2_000_000_000).ok() ?? 0u64
+        task.join_ok()
+        assert signaled != 0
+        signaled
+    }
+    assert queue.len() == 1 && root.strong_count() == 2
+    match move queue.try_send(root.share()) {
+        .Err(.Full(extra)) => Shared.release(move extra),
+        .Err(.Closed(extra)) => { Shared.release(move extra); assert false },
+        .Ok(_) => { assert false },
+    }
+    assert root.strong_count() == 2
+    let owned = match Shared.try_unwrap(move root) {
+        .Err(handle) => handle,
+        .Ok(bytes) => { assert false; Shared.new(move bytes) },
+    }
+    queue.close_drain(|move item: Shared<std.bytes.Bytes>| { Shared.release(move item) })
+    assert owned.strong_count() == 1
+    match Shared.try_unwrap(move owned) {
+        .Ok(reused) => { assert reused.len() == SIZE },
+        .Err(handle) => { Shared.release(move handle); assert false },
+    }
+    caller != other
+}
+
+test "nonblocking UDP is readable through Poll" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live } { udp_poll()? }
+}
+
+test "bounded queue returns an overflowed handle and releases the rest" {
+    provide { std.tasks.PoolTasks } { assert worker() }
+}
+
+test "observe a child before and after closing its input" {
+    provide { std.sys.SystemProcess } { child_process()? }
+}
+
+priv fn update_control(file: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tx = std.sys.mmap_shm_rw_fd(file)?
+    defer { let _ = try tx.close() }
+    assert tx.len() == 4 && tx.load_u32_le(0) == 41
+    match move tx.handle().try_pin() {
+        .Some(pin) => {
+            defer pin.release()
+            assert pin.store_u32_le(0, 42)
+        },
+        .None => { assert false },
+    }
+}
+
+test "two file mappings observe the same control word" {
+    provide { std.sys.SystemFs } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "hakudo_map")?
+        defer dir.close_quiet()
+        let path = dir.join("control")?
+        let file = std.sys.Fs.open(path, .ReadWriteCreate)?
+        defer std.sys.close_quiet(move file)
+        let written = std.sys.Fs.write_at(file, 0, [41u8, 0, 0, 0])?
+        assert written == 4
+        let rx = std.sys.Fs.mmap_shm_ro_fd(file)?
+        defer { let _ = try rx.close() }
+        update_control(file)?
+        assert rx.load_u32_le(0) == 42
+    }
+}

@@ -1,0 +1,143 @@
+namespace hakudo
+
+priv struct Request {
+    status: u64 = 400,
+    cseq: str = "",
+    method: str = "",
+    path: str = "",
+    session: str = "",
+    content_length: u64 = 0,
+    record: bool = false,
+    rtp: u8 = 0,
+    rtcp: u8 = 0,
+}
+
+priv fn decimal(s: str) -> Option<u64> {
+    if s.is_empty() || s.starts_with("+") { return .None }
+    try std.num.parse_u64(s)
+}
+
+priv fn control_line(data: [u8], mut at: u64) -> Option<str> {
+    if at >= data.len { return .None }
+    let start = at
+    let end = std.bytes.next_line(data, mut at)
+    if end + 2 != at { return .None }
+    for c in data[start..end] {
+        if (c < 32 && c != '\t') || c > 126 { return .None }
+    }
+    try std.text.from_utf8_slice(data[start..end])
+}
+
+priv fn rtsp_token(value: [u8]) -> bool {
+    if value.len == 0 { return false }
+    for c in value {
+        if !std.text.is_ascii_alnum(c) && std.bytes.find_byte_opt("!#$%&'*+-.^_`|~", c).is_none() { return false }
+    }
+    true
+}
+
+priv fn request_path(uri: str) -> str {
+    if uri == "*" { return "*" }
+    let path: view str = uri
+    if uri.starts_with("rtsp://") {
+        let slash = uri.find_from("/", 7) ?? uri.len()
+        let host: view str = uri[7..slash]
+        if host != "127.0.0.1" {
+            let .Ok(number) = try host.strip_prefix("127.0.0.1:") else { return "" }
+            let .Some(port) = decimal(number) else { return "" }
+            if port == 0 || port > 65535 { return "" }
+        }
+        path = uri[slash..]
+    }
+    if path == "/live/" || path == "/live" { return "/live" }
+    if path == "/live/streamid=0" || path == "/live/trackID=0" { return path.to_owned() }
+    ""
+}
+
+priv fn session_id(value: str) -> str {
+    let fields = value.splitn(";", 3)
+    if fields.len() > 2 { return "" }
+    if fields.len() == 2 {
+        let option = fields[1].trim_view()
+        let .Ok(number) = try option.strip_prefix("timeout=") else { return "" }
+        let .Some(timeout) = decimal(number) else { return "" }
+        if timeout == 0 { return "" }
+    }
+    let id = fields[0].trim_view()
+    let bytes: [u8] = id
+    for c in bytes {
+        if !std.text.is_ascii_alnum(c) && std.bytes.find_byte_opt("$-_.+", c).is_none() { return "" }
+    }
+    id.to_owned()
+}
+
+priv fn request_status(line: str, fields: Map<str, str>, mut req: Request) -> u64 {
+    let parts = line.splitn(" ", 4)
+    if parts.len() != 3 || !rtsp_token(parts[0]) || parts[1].is_empty() { return 400 }
+    if !parts[2].starts_with("RTSP/") { return 400 }
+    if parts[2] != "RTSP/1.0" { return 505 }
+    req.method = parts[0].clone()
+    req.path = request_path(parts[1])
+    if req.path.is_empty() || (req.path == "*" && req.method != "OPTIONS") { return 404 }
+    if fields.get_view("session") is .Some(value) {
+        req.session = session_id(value)
+        if req.session.is_empty() { return 400 }
+    }
+    if fields.get_view("content-length") is .Some(value) {
+        let .Some(n) = decimal(value) else { return 400 }
+        if n > 65536 { return 400 }
+        req.content_length = n
+    }
+    if req.method == "ANNOUNCE" {
+        if req.content_length == 0 { return 400 }
+        let kind = fields.get("content-type") ?? ""
+        if !kind.eq_ignore_ascii_case("application/sdp") { return 415 }
+        return 200
+    }
+    if req.content_length != 0 { return 400 }
+    match req.method {
+        "SETUP" => {
+            let .Some(value) = fields.get_view("transport") else { return 461 }
+            let .Some(pair) = parse_transport(value) else { return 461 }
+            req.record = pair.record
+            req.rtp = pair.rtp
+            req.rtcp = pair.rtcp
+            200
+        },
+        "OPTIONS" | "DESCRIBE" | "RECORD" | "PLAY" | "GET_PARAMETER" | "TEARDOWN" => 200,
+        _ => 501,
+    }
+}
+
+priv fn parse_request(header: [u8]) -> Request {
+    let req = Request {}
+    if header.len < 4 || header.len > 16384 { return req }
+    let complete = header[header.len - 4..].eq("\r\n\r\n")
+    let at = 0u64
+    let .Some(line) = control_line(header, mut at) else { return req }
+    let fields = Map.new<str, str>()
+    while at < header.len - 2 {
+        let .Some(field) = control_line(header, mut at) else { return req }
+        let .Ok(pair) = try field.split_once(":") else { return req }
+        if !rtsp_token(pair.before) { return req }
+        let name = pair.before.ascii_lower_str()
+        let value = pair.after.trim_view()
+        match name {
+            "cseq" => {
+                if !req.cseq.is_empty() || decimal(value).is_none() {
+                    req.cseq = ""
+                    return req
+                }
+                req.cseq = value.to_owned()
+            },
+            "session" | "content-length" | "content-type" | "transport" => {
+                if fields.contains(name) { return req }
+                fields.insert(move name, value.to_owned())
+            },
+            "transfer-encoding" => { return req },
+            _ => {},
+        }
+    }
+    if complete && !req.cseq.is_empty() { req.status = request_status(line, fields, mut req) }
+    req
+}

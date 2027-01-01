@@ -1,0 +1,132 @@
+namespace hakudo
+
+@derive(Copy)
+priv enum RtpKind { Include, Duplicate, Late, Damaged, Fatal }
+
+@derive(Copy)
+priv struct RtpEvent {
+    kind: RtpKind,
+    seq: u16 = 0,
+    timestamp: u32 = 0,
+    octets: u64 = 0,
+    gap: u64 = 0,
+    discard_frame: bool = false,
+    start: bool = false,
+    end: bool = false,
+    idr: bool = false,
+}
+
+@derive(Copy)
+priv enum RtpBoundary { Open, Ended, Damaged }
+
+priv struct RtpState {
+    ssrc: Option<u32> = .None,
+    highest: u64 = 0,
+    timestamp: u32 = 0,
+    boundary: RtpBoundary = .Ended,
+    frame: H264Frame = H264Frame {},
+    // lost counts missing sequence numbers. RR totals include duplicate and late packets.
+    lost: u64 = 0,
+    expected: u64 = 0,
+    received: u64 = 0,
+    prior_expected: u64 = 0,
+    prior_received: u64 = 0,
+    transit: u32 = 0,
+    jitter16: u64 = 0,
+}
+
+priv fn rtp_state() -> RtpState { RtpState {} }
+
+priv fn rtp_set_ssrc(mut packet: std.bytes.Bytes, ssrc: u32) {
+    packet.put_u32_be(8, ssrc)
+}
+
+priv fn rtp_payload(packet: [u8]) -> Option<[u8]> {
+    if packet.len < 12 || packet[0] >> 6 != 2 || (packet[1] & 127) != 96 { return .None }
+    let start = 12u64 + 4 * (packet[0] & 15).to_u64()
+    if packet[0] & 16 != 0 {
+        if start + 4 > packet.len { return .None }
+        start += 4 + 4 * std.bytes.load_u16_be(packet, start + 2).to_u64()
+    }
+    let end = packet.len
+    if packet[0] & 32 != 0 {
+        let padding = packet[end - 1].to_u64()
+        if padding == 0 || padding > end { return .None }
+        end -= padding
+    }
+    if start >= end { return .None }
+    .Some(packet[start..end])
+}
+
+// RFC 3550 A.8. Convert arrival time to 90 kHz ticks and wrap only the difference at 32 bits.
+priv fn rtp_arrival(mut state: RtpState, timestamp: u32, now_ns: u64) {
+    let arrival = now_ns / 100_000 * 9 + now_ns % 100_000 * 9 / 100_000
+    let transit = (arrival + 0x1_0000_0000 - timestamp.to_u64()).to_u32()
+    if state.received > 0 {
+        let d = (transit.to_i64() - state.transit.to_i64()).to_i32()
+        state.jitter16 = state.jitter16 + d.to_i64().abs().to_u64() - ((state.jitter16 + 8) >> 4)
+    }
+    state.transit = transit
+    state.received += 1
+}
+
+priv fn rtp_packet(mut state: RtpState, packet: [u8], sps: [u8], pps: [u8], now_ns: u64) -> RtpEvent {
+    let .Some(data) = rtp_payload(packet) else { return RtpEvent { kind: .Fatal } }
+    let ssrc = std.bytes.load_u32_be(packet, 8)
+    let seq = std.bytes.load_u16_be(packet, 2)
+    let timestamp = std.bytes.load_u32_be(packet, 4)
+    let event = RtpEvent { kind: .Include, seq, timestamp, octets: data.len }
+    if state.ssrc is .Some(bound) && bound != ssrc {
+        return RtpEvent { kind: .Fatal, ..event }
+    }
+    state.ssrc = .Some(ssrc)
+    rtp_arrival(mut state, timestamp, now_ns)
+    let first = state.expected == 0
+    if first {
+        state.highest = seq.to_u64()
+        state.expected = 1
+    } else {
+        let delta = (seq.to_u32() + 65536 - state.highest.to_u16().to_u32()).to_u16()
+        if delta == 0 { return RtpEvent { kind: .Duplicate, ..event } }
+        if delta >= 32768 { return RtpEvent { kind: .Late, ..event } }
+        event.gap = delta.to_u64() - 1
+        state.lost += event.gap
+        state.highest += delta.to_u64()
+        state.expected += delta.to_u64()
+    }
+
+    let start = first || timestamp != state.timestamp
+    if start {
+        let dt = (timestamp.to_i64() - state.timestamp.to_i64()).to_i32()
+        if !first && dt < 0 {
+            if parameter_change(data, sps, pps) { return RtpEvent { kind: .Fatal, ..event } }
+            state.boundary = .Damaged
+            return RtpEvent { kind: .Late, discard_frame: true, ..event }
+        }
+        event.discard_frame = event.gap > 0 || state.boundary is .Open
+        state.timestamp = timestamp
+        state.boundary = .Open
+        state.frame = H264Frame {}
+    } else if event.gap > 0 || !(state.boundary is .Open) {
+        if parameter_change(data, sps, pps) { return RtpEvent { kind: .Fatal, ..event } }
+        let discard_frame = !(state.boundary is .Damaged)
+        state.boundary = .Damaged
+        return RtpEvent { kind: .Damaged, discard_frame, ..event }
+    }
+
+    let marker = packet[1] & 128 != 0
+    let kind = h264_payload(mut state.frame, data, sps, pps)
+    if kind is .Fatal { return RtpEvent { kind: .Fatal, ..event } }
+    if kind is .Damaged || (marker && (state.frame.fu is .Some(_) || state.frame.picture is .None)) {
+        if parameter_change(data, sps, pps) { return RtpEvent { kind: .Fatal, ..event } }
+        state.boundary = .Damaged
+        return RtpEvent { kind: .Damaged, discard_frame: true, ..event }
+    }
+    event.start = start
+    if marker {
+        state.boundary = .Ended
+        event.end = true
+        event.idr = state.frame.picture is .Idr
+    }
+    event
+}
