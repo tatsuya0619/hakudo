@@ -22,14 +22,13 @@ def last_frame(directory):
 
 
 @contextmanager
-def stream(binary, directory):
+def stream(binary, directory, *, ffmpeg_defaults=False):
     with relay(binary, directory) as (port, _):
         url = f"rtsp://127.0.0.1:{port}/live"
         progress = directory / "progress.log"
+        cmd = interop.playback_command(realtime=True, ffmpeg_defaults=ffmpeg_defaults)
         with progress.open("wb") as output, (directory / "ffmpeg.log").open("wb") as err:
-            publisher = subprocess.Popen(
-                [*interop.command(True, True), url], stdin=subprocess.DEVNULL, stdout=output, stderr=err
-            )
+            publisher = subprocess.Popen([*cmd, url], stdin=subprocess.DEVNULL, stdout=output, stderr=err)
             try:
                 until = time.monotonic() + 10
                 while time.monotonic() < until and publisher.poll() is None:
@@ -49,8 +48,8 @@ def stream(binary, directory):
         raise RuntimeError(f"invalid source, see {directory}")
 
 
-def trial(binary, directory, expected):
-    with stream(binary, directory) as (_, url, publisher):
+def trial(binary, directory, expected, *, ffmpeg_defaults=False):
+    with stream(binary, directory, ffmpeg_defaults=ffmpeg_defaults) as (_, url, publisher):
         with ThreadPoolExecutor(max_workers=2) as pool:
             players = []
             for name in ("first", "second"):
@@ -71,9 +70,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--binary", type=Path, default=BINARY)
+    parser.add_argument(
+        "--ffmpeg-defaults", action="store_true", help="use FFmpeg's default packet size and B-frame settings"
+    )
     args = parser.parse_args()
     args.output.mkdir(parents=True)
-    result = trial(args.binary, args.output, interop.reference())
+    expected = interop.reference(ffmpeg_defaults=args.ffmpeg_defaults)
+    result = trial(args.binary, args.output, expected, ffmpeg_defaults=args.ffmpeg_defaults)
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(result)
 

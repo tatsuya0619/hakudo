@@ -1,7 +1,7 @@
 import unittest
 
 from fixture import probe
-from interop import command
+from interop import command, playback_command
 
 
 class Showinfo(unittest.TestCase):
@@ -34,3 +34,13 @@ class Showinfo(unittest.TestCase):
         self.assertEqual(ref[ref.index("-f") :], live[live.index("-f") :])
         self.assertEqual(live[:-2], command(False, True))
         self.assertEqual(live[-2:], ["-pkt_size", "1200"])
+
+    def test_playback_defaults_change_only_b_frames_and_packet_size(self):
+        for realtime in (False, True):
+            legacy = playback_command(realtime=realtime, ffmpeg_defaults=False)
+            self.assertEqual(legacy, command(True, realtime))
+            for flag, value in (("-bf", "0"), ("-pkt_size", "1200")):
+                pos = legacy.index(flag)
+                self.assertEqual(legacy.pop(pos + 1), value)
+                legacy.pop(pos)
+            self.assertEqual(playback_command(realtime=realtime, ffmpeg_defaults=True), legacy)

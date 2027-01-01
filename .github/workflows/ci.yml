@@ -55,6 +55,7 @@ jobs:
         run: |
           ffplay -version | sed -n '1p'
           python3 -B experiments/phase3/playback.py "$RUNNER_TEMP/hakudo-playback" --binary server/hakudo
+          python3 -B experiments/phase3/playback.py "$RUNNER_TEMP/hakudo-playback-defaults" --binary server/hakudo --ffmpeg-defaults
 
       - name: Build the static musl binary and test TCP relay and playback
         if: runner.os == 'Linux'
@@ -64,3 +65,4 @@ jobs:
           binary="dist/linux-$(uname -m)-musl/hakudo"
           python3 -B experiments/phase3/test_relay.py --binary "$binary"
           python3 -B experiments/phase3/playback.py "$RUNNER_TEMP/hakudo-playback-static" --binary "$binary"
+          python3 -B experiments/phase3/playback.py "$RUNNER_TEMP/hakudo-playback-static-defaults" --binary "$binary" --ffmpeg-defaults
