@@ -66,6 +66,23 @@ test "RTP sequence and timestamp wrap without losing a fragmented IDR" {
     assert state.highest == 65537 && state.received == 4 && state.lost == 0
 }
 
+test "RTP keeps decode order across a fragmented B picture and both clock and sequence wrap" {
+    let state = rtp_state()
+    assert sample_event(mut state, 65533, 0xfffff000, true, [0x65u8, 128]).idr
+    let reference = sample_event(mut state, 65534, 4904, true, [0x41u8, 128])
+    assert reference.kind is .Include && reference.start && reference.end && !reference.discard_frame
+    let first = sample_event(mut state, 65535, 0xfffffbb8, false, [0x1cu8, 0x81, 0xa0])
+    assert first.kind is .Include && first.start && !first.end && !first.discard_frame
+    assert first.seq == 65535 && first.timestamp == 0xfffffbb8
+    let late = sample_event(mut state, 65534, 4904, true, [0x41u8, 128])
+    assert late.kind is .Late && !late.discard_frame
+    let last = sample_event(mut state, 0, 0xfffffbb8, true, [0x1cu8, 0x41, 1])
+    assert last.kind is .Include && !last.start && last.end && !last.idr && !last.discard_frame
+    let next = sample_event(mut state, 1, 1904, true, [0x01u8, 0xa0])
+    assert next.kind is .Include && next.start && next.end && !next.discard_frame
+    assert state.highest == 65537 && state.lost == 0
+}
+
 test "RTP duplicate and late packets do not damage the open frame" {
     let state = rtp_state()
     let first = sample_event(mut state, 0, 1, false, [0x7cu8, 0x85, 128])
@@ -88,20 +105,20 @@ test "RTP gap discards the entire broken timestamp, then a new IDR is complete" 
     assert tail.kind is .Damaged && !tail.discard_frame && !tail.idr
     let next = sample_event(mut state, 3, 9, true, [0x65u8, 128])
     assert next.kind is .Include && next.start && next.end && next.idr
-    let hole = sample_event(mut state, 5, 10, true, [0x65u8, 128])
+    let hole = sample_event(mut state, 5, 7, true, [0x65u8, 128])
     assert hole.kind is .Include && hole.gap == 1 && hole.discard_frame && hole.start && hole.idr
     assert state.lost == 3 && state.highest == 65541
 }
 
-test "RTP rejects reused or backwards timestamps and resets on a missing marker" {
+test "RTP resets on a missing marker and rejects more packets at a completed timestamp" {
     let state = rtp_state()
     assert sample_event(mut state, 10, 20, false, [0x7cu8, 0x85, 128]).start
     let next = sample_event(mut state, 11, 21, true, [0x65u8, 128])
     assert next.kind is .Include && next.discard_frame && next.start && next.idr
     let extra = sample_event(mut state, 12, 21, true, [0x65u8, 128])
     assert extra.kind is .Damaged && extra.discard_frame && !extra.idr
-    let old = sample_event(mut state, 13, 20, true, [0x65u8, 128])
-    assert old.kind is .Late && old.discard_frame && !old.idr
+    let reordered = sample_event(mut state, 13, 20, true, [0x01u8, 0xa0])
+    assert reordered.kind is .Include && reordered.start && reordered.end && !reordered.discard_frame
     assert sample_event(mut state, 14, 22, true, [0x65u8, 128]).idr
 }
 

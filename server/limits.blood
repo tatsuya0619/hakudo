@@ -2,6 +2,7 @@ namespace hakudo
 
 priv const MS: u64 = 1_000_000
 priv const SECOND: u64 = 1_000_000_000
+priv const MAX_RTP_BYTES: u64 = 1472
 
 priv struct Limits {
     port: u16 = 8554,
@@ -15,7 +16,7 @@ priv struct Limits {
     process_bytes: u64 = 67108864,
     header_bytes: u64 = 16384,
     sdp_bytes: u64 = 65536,
-    rtp_bytes: u64 = 1452,
+    rtp_bytes: u64 = MAX_RTP_BYTES,
     rtcp_bytes: u64 = 4096,
     request_ns: u64 = 5_000_000_000,
     publisher_ns: u64 = 10_000_000_000,
@@ -33,7 +34,7 @@ priv fn usage() -> str {
     text.push("       [--queue-packets 128] [--queue-bytes 131072] [--queue-ms 250] [--resync 0]\n")
     text.push("       [--frame-bytes 131072] [--idr-ms 3000] [--rtcp-ms 10000]\n")
     text.push("       [--stream-bytes 33554432] [--process-bytes 67108864]\n")
-    text.push("       [--header-bytes 16384] [--sdp-bytes 65536] [--rtp-bytes 1452] [--rtcp-bytes 4096]\n")
+    text.push("       [--header-bytes 16384] [--sdp-bytes 65536] [--rtp-bytes ${MAX_RTP_BYTES}] [--rtcp-bytes 4096]\n")
     text.push("       [--request-ms 5000] [--publisher-ms 10000] [--session-ms 60000]\n")
     text.push("RTSP/TCP on 127.0.0.1 only. Use --port 0 to select a free port.\n")
     text.push("--max-connections counts the publisher, viewers and pending connections (default 1024).\n")
@@ -60,7 +61,7 @@ priv fn configure(mut l: Limits, flag: str, value: u64) -> bool {
         "--process-bytes" if value <= 1073741824 => l.process_bytes = value,
         "--header-bytes" if value <= 16384 => l.header_bytes = value,
         "--sdp-bytes" if value <= 65536 => l.sdp_bytes = value,
-        "--rtp-bytes" if value <= 1452 => l.rtp_bytes = value,
+        "--rtp-bytes" if value <= MAX_RTP_BYTES => l.rtp_bytes = value,
         "--rtcp-bytes" if value <= 4096 => l.rtcp_bytes = value,
         "--queue-ms" if value <= 60000 => l.queue_ns = value * MS,
         "--idr-ms" if value <= 60000 => l.idr_ns = value * MS,
@@ -109,8 +110,9 @@ test "connection limit accepts positive u64 values only" {
 
 test "limits reserve file descriptors and reject overflow before conversion" {
     let .Some(l) = settings(["--port", "0", "--rtp-bytes", "1452"], 81) else { assert false; return }
-    assert l.connections == 65 && l.port == 0
-    assert settings(["--rtp-bytes", "1453"], 81) is .None
+    assert l.connections == 65 && l.port == 0 && l.rtp_bytes == 1452
+    assert settings(["--rtp-bytes", "1472"], 81) is .Some(_)
+    assert settings(["--rtp-bytes", "1473"], 81) is .None
     assert settings(["--port", "65536"], 81) is .None
     assert settings(["--port", "-1"], 81) is .None
     assert settings(["--process-bytes", "33554431"], 81) is .None

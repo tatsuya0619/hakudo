@@ -58,10 +58,13 @@ priv fn rtp_payload(packet: [u8]) -> Option<[u8]> {
     .Some(packet[start..end])
 }
 
-// RFC 3550 A.8. Convert arrival time to 90 kHz ticks and wrap only the difference at 32 bits.
+priv fn rtp_ticks(ns: u64) -> u64 {
+    ns / 100_000 * 9 + ns % 100_000 * 9 / 100_000
+}
+
+// RFC 3550 A.8. Wrap only the difference at 32 bits.
 priv fn rtp_arrival(mut state: RtpState, timestamp: u32, now_ns: u64) {
-    let arrival = now_ns / 100_000 * 9 + now_ns % 100_000 * 9 / 100_000
-    let transit = (arrival + 0x1_0000_0000 - timestamp.to_u64()).to_u32()
+    let transit = (rtp_ticks(now_ns) + 0x1_0000_0000 - timestamp.to_u64()).to_u32()
     if state.received > 0 {
         let d = (transit.to_i64() - state.transit.to_i64()).to_i32()
         state.jitter16 = state.jitter16 + d.to_i64().abs().to_u64() - ((state.jitter16 + 8) >> 4)
@@ -95,14 +98,9 @@ priv fn rtp_packet(mut state: RtpState, packet: [u8], sps: [u8], pps: [u8], now_
         state.expected += delta.to_u64()
     }
 
+    // RFC 3550 section 5.1. B pictures can have earlier presentation times in decode order.
     let start = first || timestamp != state.timestamp
     if start {
-        let dt = (timestamp.to_i64() - state.timestamp.to_i64()).to_i32()
-        if !first && dt < 0 {
-            if parameter_change(data, sps, pps) { return RtpEvent { kind: .Fatal, ..event } }
-            state.boundary = .Damaged
-            return RtpEvent { kind: .Late, discard_frame: true, ..event }
-        }
         event.discard_frame = event.gap > 0 || state.boundary is .Open
         state.timestamp = timestamp
         state.boundary = .Open

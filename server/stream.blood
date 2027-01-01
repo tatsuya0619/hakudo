@@ -142,8 +142,8 @@ priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget
     let data = if s.stage is .Recording && src.last_sr != 0 {
         rtcp_rr(src.path.ssrc, mut src.input, src.lsr, now - src.last_sr)
     } else if s.stage is .Playing && q.rtp > 0 {
-        let elapsed = now - q.last_rtp
-        let ts = (q.pts.to_u64() + elapsed / 100000 * 9 + elapsed % 100000 * 9 / 100000).to_u32()
+        // Keep the sender clock running even when later pictures arrive out of PTS order.
+        let ts = (q.first_pts.to_u64() + rtp_ticks(now - q.first_rtp_at)).to_u32()
         rtcp_sr(src.path.ssrc, std.sys.Clock.wall().ns.to_u64(), ts, q.rtp, q.octets)
     } else { return "" }
     let reason = queue_limit(q, l, data.len() + 4, now)

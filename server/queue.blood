@@ -67,8 +67,8 @@ priv linear struct Queue {
     rtp: u64 = 0,
     rtcp: u64 = 0,
     octets: u64 = 0,
-    pts: u32 = 0,
-    last_rtp: u64 = 0,
+    first_pts: u32 = 0,
+    first_rtp_at: u64 = 0,
     credit_until: u64 = 0,
     skipped: u64 = 0,
     resumes: u64 = 0,
@@ -158,9 +158,11 @@ priv fn advance(mut q: Queue, mut b: Budget, bytes: u64, now: u64) {
                 q.resumes += 1
                 q.resume_at = 0
             }
+            if q.rtp == 0 {
+                q.first_pts = p.packet.pts
+                q.first_rtp_at = now
+            }
             q.rtp += 1
-            q.pts = p.packet.pts
-            q.last_rtp = now
             q.octets += p.packet.octets.to_u64()
         }
         if p.packet.kind is .Rtcp { q.rtcp += 1 }

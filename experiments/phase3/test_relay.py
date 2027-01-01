@@ -118,7 +118,8 @@ class RelayTests(unittest.TestCase):
             (block(7, b"invalid"), "channel"),
             (block(0, rtp(1)), "channel"),
             (block(1, b"invalid"), "invalid_rtcp"),
-            (b"$\x01\x10\x01", "block_length"),
+            (b"$\x01\x00\x00", "block_length"),
+            (b"$\x01\x10\x01", "rtcp_too_large"),
         ):
             peer = self.client().play()
             peer.socket.sendall(raw)
@@ -126,6 +127,23 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(self.reason(peer), end)
         source.send(rtp(1))
         good.expect(rtp(1))
+
+    def test_decode_order_survives_reordered_presentation_times_and_wrap(self):
+        self.start()
+        source = self.client().publish()
+        reader = self.client().play()
+        packets = (
+            rtp(65534, timestamp=0xFFFFF000),
+            rtp(65535, DELTA, timestamp=4904),
+            rtp(0, DELTA, timestamp=0xFFFFFBB8),
+            rtp(1, DELTA, timestamp=1904),
+        )
+        source.send(*packets)
+        source.call("TEARDOWN")
+        reader.expect(*packets)
+        self.closed(reader)
+        event = wait_for(self.directory, "source_end")
+        self.assertEqual((event["frames"], event["late"], event["damaged"]), ("4", "0", "0"))
 
     def test_join_mid_fragment_and_recover_at_next_complete_idr(self):
         self.start()
@@ -189,7 +207,7 @@ class RelayTests(unittest.TestCase):
         old.close()
         wait_for(self.directory, "idle")
         last_session = last_ssrc = None
-        for i, end in enumerate(("eof", "reset", "invalid_rtp", "invalid_rtcp", "block_length", "bye")):
+        for i, end in enumerate(("eof", "reset", "invalid_rtp", "invalid_rtcp", "rtp_too_large", "bye")):
             sdp = SDP if i % 2 == 0 else SDP.replace(b"aO88sA==", b"aO88sQ==")
             source = self.client(4).publish(sdp)
             reader = self.client().play()
@@ -208,8 +226,8 @@ class RelayTests(unittest.TestCase):
                 source.send(rtp(3, ssrc=42))
             elif end == "invalid_rtcp":
                 source.socket.sendall(block(5, bye(999)))
-            elif end == "block_length":
-                source.socket.sendall(b"$\x04\x05\xad")
+            elif end == "rtp_too_large":
+                source.socket.sendall(struct.pack("!BBH", 36, 4, 1473))
             else:
                 source.socket.sendall(block(5, bye()))
             self.closed(reader)
@@ -451,8 +469,20 @@ class RelayTests(unittest.TestCase):
         self.assertLessEqual(int(idle["peak"]), cap)
         self.client().call("OPTIONS")
 
+    def test_default_packet_limit_accepts_ffmpeg_and_rejects_an_oversize_header(self):
+        self.start()
+        source = self.client().publish()
+        reader = self.client().play()
+        for size in (1471, 1472):
+            packet = rtp(size, KEY + bytes(size - 14))
+            source.send(packet)
+            reader.expect(packet)
+        source.socket.sendall(struct.pack("!BBH", 36, source.channel, 1473))
+        self.closed(reader)
+        self.assertEqual(self.reason(source), "rtp_too_large")
+
     def test_frame_and_packet_limits(self):
-        self.start("--frame-bytes", 1456)
+        self.start("--rtp-bytes", 1452, "--frame-bytes", 1456)
         source = self.client().publish()
         reader = self.client().play()
         for size in (1451, 1452):
@@ -461,7 +491,7 @@ class RelayTests(unittest.TestCase):
             reader.expect(packet)
         source.send(rtp(1453, KEY + bytes(1439)))
         self.closed(reader)
-        self.assertEqual(self.reason(source), "block_length")
+        self.assertEqual(self.reason(source), "rtp_too_large")
         for length in (1455, 1456, 1457):
             source = self.client().publish()
             reader = self.client().play()
