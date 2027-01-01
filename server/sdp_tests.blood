@@ -24,7 +24,7 @@ priv fn viewer_sdp_fixture() -> str {
 test "FFmpeg ANNOUNCE produces the Phase 2 viewer SDP and fixed NAL units" {
     let source = publisher_sdp_fixture()
     assert source.len() == 314
-    let .Some(video) = parse_sdp(source) else { assert false; return }
+    let .Ok(video) = parse_sdp(source) else { assert false; return }
     assert video.text == viewer_sdp_fixture()
     assert video.sps.view_of().eq([103u8, 100, 0, 31, 172, 180, 2, 128, 45, 216, 8, 128, 0, 0, 3, 0, 128, 0, 0, 30, 7, 140, 25, 80])
     assert video.pps.view_of().eq([104u8, 239, 60, 176])
@@ -32,8 +32,42 @@ test "FFmpeg ANNOUNCE produces the Phase 2 viewer SDP and fixed NAL units" {
 
 test "SDP accepts omitted profile and keeps only validated media attributes" {
     let source = publisher_sdp_fixture().replace("; profile-level-id=64001F", "").replace("No Name", "private stream")
-    let .Some(video) = parse_sdp(source) else { assert false; return }
+    let .Ok(video) = parse_sdp(source) else { assert false; return }
     assert video.text == viewer_sdp_fixture().replace("profile-level-id=64001F; ", "")
+}
+
+test "SDP preserves one dynamic payload type with rtpmap before or after fmtp" {
+    for pt in 96u64..128 {
+        let source = publisher_sdp_fixture().replace("96", "$pt")
+        let mapping = "a=rtpmap:$pt H264/90000\r\n"
+        let reordered = source.replace(mapping, "")
+        reordered.push(mapping)
+        for body in [source, reordered] {
+            let .Ok(video) = parse_sdp(body) else { assert false; return }
+            assert video.payload_type == pt.to_u8()
+            assert video.text == viewer_sdp_fixture().replace("96", "$pt")
+        }
+    }
+}
+
+test "SDP normalizes encoding and parameter names while preserving parameter values" {
+    let source = publisher_sdp_fixture().replace("H264", "h264").replace("packetization-mode", "Packetization-Mode")
+    source = source.replace("profile-level-id", "PROFILE-LEVEL-ID").replace("sprop-parameter-sets", "Sprop-Parameter-Sets")
+    let .Ok(video) = parse_sdp(source) else { assert false; return }
+    assert video.text == viewer_sdp_fixture()
+    let duplicate = source.replace("PROFILE-LEVEL-ID=64001F", "packetization-mode=1")
+    assert parse_sdp(duplicate).is_err()
+}
+
+test "SDP requires a canonical payload number shared by media, rtpmap and fmtp" {
+    let source = publisher_sdp_fixture()
+    for number in ["", "+96", "-1", "096", "96 ", " 96", "96 97", "95", "128", "352", "18446744073709551616"] {
+        assert parse_sdp(source.replace("96", number)).is_err()
+    }
+    for field in ["RTP/AVP ", "a=rtpmap:", "a=fmtp:"] {
+        assert parse_sdp(source.replace("${field}96", "${field}127")).is_err()
+        assert parse_sdp(source.replace("${field}96", "${field}096")).is_err()
+    }
 }
 
 test "SDP validates the session and exactly one H264 track with local control" {
@@ -49,7 +83,7 @@ test "SDP validates the session and exactly one H264 track with local control" {
         "a=fmtp:96",
         "a=control:streamid=0",
     ] {
-        assert parse_sdp(source.replace(field, "")).is_none()
+        assert parse_sdp(source.replace(field, "")).is_err()
     }
     for extra in [
         "m=audio 0 RTP/AVP 97",
@@ -59,27 +93,27 @@ test "SDP validates the session and exactly one H264 track with local control" {
         "a=control:rtsp://remote/track",
         "a=fmtp:96 packetization-mode=1",
     ] {
-        assert parse_sdp("$source$extra\r\n").is_none()
+        assert parse_sdp("$source$extra\r\n").is_err()
     }
     for media in ["m=audio 0 RTP/AVP 96", "m=video 0 RTP/AVP 97", "m=video 5000 RTP/AVP 96", "m=video 0 RTP/AVP 96 97"] {
-        assert parse_sdp(source.replace("m=video 0 RTP/AVP 96", media)).is_none()
+        assert parse_sdp(source.replace("m=video 0 RTP/AVP 96", media)).is_err()
     }
     for mapping in ["97 H264/90000", "96 H265/90000", "96 H264/8000"] {
-        assert parse_sdp(source.replace("96 H264/90000", mapping)).is_none()
+        assert parse_sdp(source.replace("96 H264/90000", mapping)).is_err()
     }
-    assert parse_sdp(source.replace("streamid=0", "rtsp://remote/live/streamid=0")).is_none()
-    assert parse_sdp(source.replace("127.0.0.1", "192.0.2.1")).is_none()
-    assert parse_sdp(source.replace("\r\n", "\n")).is_none()
-    assert parse_sdp(source[..source.len() - 1]).is_none()
+    assert parse_sdp(source.replace("streamid=0", "rtsp://remote/live/streamid=0")).is_err()
+    assert parse_sdp(source.replace("127.0.0.1", "192.0.2.1")).is_err()
+    assert parse_sdp(source.replace("\r\n", "\n")).is_err()
+    assert parse_sdp(source[..source.len() - 1]).is_err()
 }
 
 test "SDP rejects inconsistent profiles, missing mode, malformed Base64 and wrong NAL types" {
     let source = publisher_sdp_fixture()
     for profile in ["", "6400", "64001G", "640020", "64001F; profile-level-id=64001F"] {
-        assert parse_sdp(source.replace("64001F", profile)).is_none()
+        assert parse_sdp(source.replace("64001F", profile)).is_err()
     }
     for mode in ["", "packetization-mode=0", "packetization-mode=2", "packetization-mode=1; packetization-mode=1"] {
-        assert parse_sdp(source.replace("packetization-mode=1", mode)).is_none()
+        assert parse_sdp(source.replace("packetization-mode=1", mode)).is_err()
     }
     let sets = "Z2QAH6y0AoAt2AiAAAADAIAAAB4HjBlQ,aO88sA=="
     for invalid in [
@@ -94,10 +128,10 @@ test "SDP rejects inconsistent profiles, missing mode, malformed Base64 and wron
         "aO88sA==,Z2QAH6y0AoAt2AiAAAADAIAAAB4HjBlQ",
         "Z2QAH6y0AoAt2AiAAAADAIAAAB4HjBlQ,aO88sA==,aO88sA==",
     ] {
-        assert parse_sdp(source.replace(sets, invalid)).is_none()
+        assert parse_sdp(source.replace(sets, invalid)).is_err()
     }
     for pps in ["", "aA==", "xO88sA==", "Z+88sA==", "aO88sA", "aO88sB==", "aO%%sA=="] {
-        assert parse_sdp(source.replace("aO88sA==", pps)).is_none()
+        assert parse_sdp(source.replace("aO88sA==", pps)).is_err()
     }
 }
 
@@ -107,6 +141,6 @@ test "SDP accepts 64 KiB exactly and rejects the next byte" {
         let name = "A".repeat(n - source.len() + 7)
         let body = source.replace("No Name", name)
         assert body.len() == n
-        assert parse_sdp(body).is_some() == (n <= 65536)
+        assert parse_sdp(body).is_ok() == (n <= 65536)
     }
 }

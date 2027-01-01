@@ -88,13 +88,62 @@ class RelayTests(unittest.TestCase):
         self.closed(b)
         self.assertEqual(self.reason(b), "source_end")
 
+    def test_payload_type_follows_the_publisher_across_generations(self):
+        self.start()
+        for generation, pt in enumerate((97, 127, 96), 1):
+            with self.subTest(pt=pt):
+                number = str(pt).encode()
+                offer = SDP.replace(b"AVP 96", b"AVP " + number).replace(b":96 ", b":" + number + b" ")
+                if pt == 127:
+                    offer = offer.replace(b"H264", b"h264").replace(b"packetization-mode", b"Packetization-Mode")
+                source = self.client(6).publish(offer)
+                viewers = self.client(4).play(), self.client(254).play()
+                start = rtp(1, b"\x7c\x85\x80", marker=False, payload_type=pt)
+                end = rtp(2, b"\x7c\x45\x0a", timestamp=3000, payload_type=pt)
+                source.send(start, end)
+                for viewer in viewers:
+                    self.assertIn(b"m=video 0 RTP/AVP " + number + b"\r\n", viewer.sdp)
+                    self.assertIn(b"a=rtpmap:" + number + b" H264/90000\r\n", viewer.sdp)
+                    self.assertIn(b"a=fmtp:" + number + b" packetization-mode=1;", viewer.sdp)
+                    viewer.expect(start, end)
+                source.send(rtp(3, DELTA, payload_type=96 if pt != 96 else 97))
+                for viewer in viewers:
+                    self.closed(viewer)
+                self.assertEqual(self.reason(source), "payload_type_mismatch")
+                wait_for(self.directory, "idle", generation)
+
+    def test_announce_reports_bounded_reasons_without_echoing_sdp(self):
+        self.start()
+        name = b"example-private-H265-m=audio"
+        offer = SDP.replace(b"No Name", name)
+        for body, reason in (
+            (offer + b"m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/48000/2\r\n", "unsupported_audio"),
+            (offer.replace(b"H264", b"H265"), "unsupported_codec"),
+            (offer + b"m=video 0 RTP/AVP 97\r\n", "unsupported_tracks"),
+            (offer.replace(b"AVP 96", b"AVP 95"), "unsupported_payload_type"),
+            (offer.replace(b"fmtp:96", b"fmtp:97"), "invalid_sdp"),
+            (offer, "unsupported_content_type"),
+        ):
+            with self.subTest(reason=reason):
+                source = self.client()
+                request = source.request("ANNOUNCE", body=body)
+                if reason == "unsupported_content_type":
+                    request = request.replace(b"application/sdp", b"text/plain")
+                source.socket.sendall(request)
+                headers, response = source.reply(415)
+                self.assertNotIn(name.decode(), str(headers))
+                self.assertEqual(response, b"")
+                self.closed(source)
+                self.assertEqual(self.reason(source), reason)
+        self.client().publish(offer)
+        self.assertNotIn(name, self.client().play().sdp)
+        self.assertNotIn(name, (self.directory / "server.log").read_bytes())
+
     def test_response_codes_and_rejected_reader_leave_others_intact(self):
         self.start()
         self.client().call("PLAY", 455)
         self.client().call("PAUSE", 501)
         self.client().call("DESCRIBE", 404, track="/other")
-        self.client().call("ANNOUNCE", 415, body=SDP + b"m=audio 0 RTP/AVP 8\r\n")
-        self.client().call("ANNOUNCE", 415, body=SDP.replace(b"H264", b"H265"))
         for request, code in (
             (b"OPTIONS * RTSP/2.0\r\nCSeq: 1\r\n\r\n", 505),
             (b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nContent-Length: -1\r\n\r\n", 400),

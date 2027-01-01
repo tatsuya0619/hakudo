@@ -1,7 +1,7 @@
 namespace hakudo
 
 @derive(Copy)
-priv enum RtpKind { Include, Duplicate, Late, Damaged, Fatal }
+priv enum RtpKind { Include, Duplicate, Late, Damaged, PayloadMismatch, Fatal }
 
 @derive(Copy)
 priv struct RtpEvent {
@@ -42,7 +42,7 @@ priv fn rtp_set_ssrc(mut packet: std.bytes.Bytes, ssrc: u32) {
 }
 
 priv fn rtp_payload(packet: [u8]) -> Option<[u8]> {
-    if packet.len < 12 || packet[0] >> 6 != 2 || (packet[1] & 127) != 96 { return .None }
+    if packet.len < 12 || packet[0] >> 6 != 2 { return .None }
     let start = 12u64 + 4 * (packet[0] & 15).to_u64()
     if packet[0] & 16 != 0 {
         if start + 4 > packet.len { return .None }
@@ -73,8 +73,10 @@ priv fn rtp_arrival(mut state: RtpState, timestamp: u32, now_ns: u64) {
     state.received += 1
 }
 
-priv fn rtp_packet(mut state: RtpState, packet: [u8], sps: [u8], pps: [u8], now_ns: u64) -> RtpEvent {
+priv fn rtp_packet(mut state: RtpState, packet: [u8], payload_type: u8,
+    sps: [u8], pps: [u8], now_ns: u64) -> RtpEvent {
     let .Some(data) = rtp_payload(packet) else { return RtpEvent { kind: .Fatal } }
+    if (packet[1] & 127) != payload_type { return RtpEvent { kind: .PayloadMismatch } }
     let ssrc = std.bytes.load_u32_be(packet, 8)
     let seq = std.bytes.load_u16_be(packet, 2)
     let timestamp = std.bytes.load_u32_be(packet, 4)

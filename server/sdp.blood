@@ -2,9 +2,13 @@ namespace hakudo
 
 priv struct VideoSdp {
     text: str,
+    payload_type: u8,
     sps: std.bytes.Bytes,
     pps: std.bytes.Bytes,
 }
+
+@derive(Copy)
+priv enum SdpError { Invalid, Audio, Codec, Tracks, PayloadType }
 
 priv fn sdp_origin(line: str) -> bool {
     let parts = line.splitn(" ", 7)
@@ -71,7 +75,7 @@ priv fn matching_ids(sps: [u8], pps: [u8]) -> bool {
     parameter_bits(sps) >= s + 11 && parameter_bits(pps) >= p + 14
 }
 
-priv fn video_parameters(fmtp: str) -> Option<VideoSdp> {
+priv fn video_parameters(fmtp: str, payload_type: u8) -> Option<VideoSdp> {
     let parameters = fmtp.splitn(";", 4)
     if parameters.len() > 3 { return .None }
     let mode = false
@@ -80,7 +84,7 @@ priv fn video_parameters(fmtp: str) -> Option<VideoSdp> {
     for parameter in parameters {
         let .Ok(pair) = try parameter.trim_view().split_once("=") else { return .None }
         if pair.after.is_empty() { return .None }
-        match pair.before {
+        match pair.before.ascii_lower_str() {
             "packetization-mode" if !mode && pair.after == "1" => { mode = true },
             "sprop-parameter-sets" if sets.is_empty() => { sets = pair.after },
             "profile-level-id" if profile.is_empty() && pair.after.len() == 6 => { profile = pair.after },
@@ -93,44 +97,56 @@ priv fn video_parameters(fmtp: str) -> Option<VideoSdp> {
     let .Some(pps) = parameter_set(pair.after, 8) else { return .None }
     if !matching_ids(sps.view_of(), pps.view_of()) { return .None }
     let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
-    text.push("m=video 0 RTP/AVP 96\r\na=control:trackID=0\r\na=rtpmap:96 H264/90000\r\n")
-    text.push("a=fmtp:96 packetization-mode=1; ")
+    text.push("m=video 0 RTP/AVP $payload_type\r\na=control:trackID=0\r\na=rtpmap:$payload_type H264/90000\r\n")
+    text.push("a=fmtp:$payload_type packetization-mode=1; ")
     if !profile.is_empty() {
         let .Ok(id) = try std.enc.hex_decode_vec(profile) else { return .None }
         if !sps.view_of()[1..4].eq(id) { return .None }
         text.push("profile-level-id=$profile; ")
     }
     text.push("sprop-parameter-sets=$sets\r\n")
-    .Some(VideoSdp { text, sps, pps })
+    .Some(VideoSdp { text, payload_type, sps, pps })
 }
 
-priv fn parse_sdp(body: [u8]) -> Option<VideoSdp> {
+priv fn parse_sdp(body: [u8]) -> Result<VideoSdp, SdpError> {
     let at = 0u64
-    if body.len > 65536 || !sdp_preamble(body, mut at) { return .None }
-    let video = false
+    if body.len > 65536 || !sdp_preamble(body, mut at) { return .Err(.Invalid) }
+    let payload_type = 0u8
     let rtpmap = false
     let control = false
     let fmtp = ""
     while at < body.len {
-        let .Some(line) = control_line(body, mut at) else { return .None }
-        if !video {
+        let .Some(line) = control_line(body, mut at) else { return .Err(.Invalid) }
+        if line.starts_with("m=audio ") { return .Err(.Audio) }
+        if payload_type == 0 {
             if line.starts_with("a=tool:") || line == "a=control:*" { continue }
-            if line != "m=video 0 RTP/AVP 96" { return .None }
-            video = true
+            let .Ok(number) = try line.strip_prefix("m=video 0 RTP/AVP ") else { return .Err(.Invalid) }
+            let .Some(n) = decimal(number) else { return .Err(.Invalid) }
+            if number != "$n" { return .Err(.Invalid) }
+            if n < 96 || n > 127 { return .Err(.PayloadType) }
+            payload_type = n.to_u8()
+        } else if line.starts_with("m=video ") {
+            return .Err(.Tracks)
         } else if line.starts_with("b=AS:") || line.starts_with("a=framerate:") {
             continue
         } else if line == "a=control:streamid=0" && !control {
             control = true
-        } else if line == "a=rtpmap:96 H264/90000" && !rtpmap {
+        } else if !rtpmap && line.starts_with("a=rtpmap:") {
+            let .Ok(mapping) = try line.strip_prefix("a=rtpmap:$payload_type ") else { return .Err(.Invalid) }
+            let .Ok(codec) = try mapping.split_once("/") else { return .Err(.Invalid) }
+            if !rtsp_token(codec.before) || decimal(codec.after).is_none() { return .Err(.Invalid) }
+            if !codec.before.eq_ignore_ascii_case("H264") { return .Err(.Codec) }
+            if codec.after != "90000" { return .Err(.Invalid) }
             rtpmap = true
         } else if fmtp.is_empty() {
-            let .Ok(parameters) = try line.strip_prefix("a=fmtp:96 ") else { return .None }
-            if parameters.is_empty() { return .None }
+            let .Ok(parameters) = try line.strip_prefix("a=fmtp:$payload_type ") else { return .Err(.Invalid) }
+            if parameters.is_empty() { return .Err(.Invalid) }
             fmtp = parameters
         } else {
-            return .None
+            return .Err(.Invalid)
         }
     }
-    if !control || !rtpmap || fmtp.is_empty() { return .None }
-    video_parameters(fmtp)
+    if !control || !rtpmap || fmtp.is_empty() { return .Err(.Invalid) }
+    let .Some(video) = video_parameters(fmtp, payload_type) else { return .Err(.Invalid) }
+    .Ok(move video)
 }

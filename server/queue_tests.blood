@@ -61,13 +61,13 @@ test "sender reports advance from the first complete write across PTS reordering
             }
             advance(mut q, mut b, 1, now + 50 * MS)
         }
-        let at = 250 * MS + 50_000
+        let elapsed = 200 * MS + 50_000
+        let at = 50 * MS + elapsed
         assert send_report(mut s, mut q, mut src, mut b, l, at) == ""
         if q.slots[q.head] is .Some(item) {
             assert item.packet.kind is .Rtcp && item.channel == 1
             item.packet.body.with { data =>
-                // 200.05 ms yields 18004 whole ticks, starting 16 ticks before wrap.
-                assert std.bytes.load_u32_be(data, 16) == 17988
+                assert std.bytes.load_u32_be(data, 16) == 18_004 - 16
                 assert std.bytes.load_u32_be(data, 20) == 3
                 assert std.bytes.load_u32_be(data, 24) == 6
             }

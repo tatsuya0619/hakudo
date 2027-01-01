@@ -54,13 +54,15 @@ test "RTCP sender reports preserve the sender and the middle NTP bits" (seed: u6
 @tag("roundtrip")
 test "SDP normalizes publisher metadata while preserving the H264 parameters" (seed: u64, mut t: std.Tape) {
     let origin = "o=- $seed ${t.pick(1000000)} IN IP4 127.0.0.1"
-    let source = publisher_sdp_fixture().replace("o=- 0 0 IN IP4 127.0.0.1", origin)
+    let pt = 96 + t.pick(32)
+    let source = publisher_sdp_fixture().replace("96", "$pt").replace("o=- 0 0 IN IP4 127.0.0.1", origin)
     source = source.replace("No Name", "test stream ${t.pick(1000000)}")
-    let expected = viewer_sdp_fixture()
+    let expected = viewer_sdp_fixture().replace("96", "$pt")
     if t.pick(2) == 1 {
         source = source.replace("; profile-level-id=64001F", "")
         expected = expected.replace("profile-level-id=64001F; ", "")
     }
-    let .Some(video) = parse_sdp(source) else { assert false; return }
+    let .Ok(video) = parse_sdp(source) else { assert false; return }
+    assert video.payload_type == pt.to_u8()
     assert video.text == expected
 }

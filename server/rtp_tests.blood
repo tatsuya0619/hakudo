@@ -13,43 +13,43 @@ priv fn sample_rtp(seq: u16, timestamp: u32, marker: bool, payload: [u8]) -> std
 
 priv fn sample_event(mut state: RtpState, seq: u16, ts: u32, marker: bool, payload: [u8]) -> RtpEvent {
     let packet = sample_rtp(seq, ts, marker, payload)
-    rtp_packet(mut state, packet, [0x67u8, 100, 0, 31], [0x68u8, 238], 0)
+    rtp_packet(mut state, packet, 96, [0x67u8, 100, 0, 31], [0x68u8, 238], 0)
 }
 
 test "RTP preserves CSRC, extension, payload and padding while rewriting only SSRC" {
     let packet = sample_rtp(37, 450, true, [0u8, 0, 0, 7, 0xbe, 0xde, 0, 1, 0, 0, 0, 0, 0x65, 128, 0, 2])
     packet.put_u16_be(0, 0xb1e0)
     let state = rtp_state()
-    let e = rtp_packet(mut state, packet, b"", b"", 0)
+    let e = rtp_packet(mut state, packet, 96, b"", b"", 0)
     assert e.kind is .Include && e.start && e.end && e.idr && !e.discard_frame
     assert e.seq == 37 && e.timestamp == 450 && e.octets == 2
     rtp_set_ssrc(mut packet, 0x90abcdef)
     assert packet.view_of().eq([0xb1u8, 224, 0, 37, 0, 0, 1, 194, 0x90, 0xab, 0xcd, 0xef,
         0, 0, 0, 7, 0xbe, 0xde, 0, 1, 0, 0, 0, 0, 0x65, 128, 0, 2])
-    assert rtp_packet(mut state, packet, b"", b"", 0).kind is .Fatal
+    assert rtp_packet(mut state, packet, 96, b"", b"", 0).kind is .Fatal
 }
 
 test "RTP rejects bad version, payload type, truncated header, extension, padding and empty data" {
     let state = rtp_state()
     let packet = sample_rtp(1, 100, true, [0x65u8, 128])
     for n in 0u64..13u64 {
-        assert rtp_packet(mut state, packet.view_of()[..n], b"", b"", 0).kind is .Fatal
+        assert rtp_packet(mut state, packet.view_of()[..n], 96, b"", b"", 0).kind is .Fatal
     }
     for flags in [0x40u8, 0x82, 0x90, 0xa0] {
         let head = packet.slice_mut(0, 1)
         head[0] = flags
-        assert rtp_packet(mut state, packet, b"", b"", 0).kind is .Fatal
+        assert rtp_packet(mut state, packet, 96, b"", b"", 0).kind is .Fatal
     }
     for pad in [0u8, 2, 15] {
         let tail = packet.slice_mut(13, 14)
         tail[0] = pad
-        assert rtp_packet(mut state, packet, b"", b"", 0).kind is .Fatal
+        assert rtp_packet(mut state, packet, 96, b"", b"", 0).kind is .Fatal
     }
     packet.put_u16_be(0, 0x80e1)
-    assert rtp_packet(mut state, packet, b"", b"", 0).kind is .Fatal
+    assert rtp_packet(mut state, packet, 96, b"", b"", 0).kind is .PayloadMismatch
     packet.put_u16_be(0, 0x90e0)
     packet.push_u16_be(65535)
-    assert rtp_packet(mut state, packet, b"", b"", 0).kind is .Fatal
+    assert rtp_packet(mut state, packet, 96, b"", b"", 0).kind is .Fatal
     assert state.received == 0 && state.ssrc is .None
 }
 
@@ -131,7 +131,7 @@ test "RTP and STAP-A stay within bounds under every single-byte change and trunc
             b[0] = value.to_u8()
             for n in 0u64..=rtp.len() {
                 let state = rtp_state()
-                let e = rtp_packet(mut state, rtp.view_of()[..n], b"", b"", std.u64.MAX)
+                let e = rtp_packet(mut state, rtp.view_of()[..n], 96, b"", b"", std.u64.MAX)
                 if e.idr { assert e.end && e.start && e.kind is .Include }
                 if e.kind is .Include { assert e.octets + 12 <= n }
             }
@@ -140,7 +140,7 @@ test "RTP and STAP-A stay within bounds under every single-byte change and trunc
         b[0] = old
     }
     let state = rtp_state()
-    assert rtp_packet(mut state, rtp, b"", b"", std.u64.MAX).idr
+    assert rtp_packet(mut state, rtp, 96, b"", b"", std.u64.MAX).idr
 }
 
 test "a damaged picture cannot hide a parameter change" {

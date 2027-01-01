@@ -17,9 +17,10 @@ def block(channel, data):
     return struct.pack("!BBH", 36, channel, len(data)) + data
 
 
-def rtp(seq, payload=KEY, *, timestamp=None, marker=True, ssrc=SSRC):
+def rtp(seq, payload=KEY, *, timestamp=None, marker=True, ssrc=SSRC, payload_type=96):
     stamp = seq * 3000 if timestamp is None else timestamp
-    return struct.pack("!BBHII", 128, 224 if marker else 96, seq & 65535, stamp & 0xFFFFFFFF, ssrc) + payload
+    second = payload_type | (128 if marker else 0)
+    return struct.pack("!BBHII", 128, second, seq & 65535, stamp & 0xFFFFFFFF, ssrc) + payload
 
 
 def bye(ssrc=SSRC):
