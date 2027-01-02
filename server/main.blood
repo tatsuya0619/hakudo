@@ -1,9 +1,14 @@
 namespace hakudo
 
 priv fn reserve_peers(mut budget: Budget, mut l: Limits) -> bool {
-    if l.connections > (l.process_bytes - budget.total) / std.mem.size_of<Peer>() { return false }
+    let available = l.process_bytes - budget.total
+    let size = std.mem.size_of<Peer>()
+    if l.connections > available / size { return false }
     l.peer_slots = allocated_slots<Peer>(l.connections)
-    reserve(mut budget, l, peer_cost(l), false)
+    if l.peer_slots > available / size { return false }
+    let additional_paths = (available - l.peer_slots * size) / (source_cost(l) + frame_reserve(l))
+    l.path_slots = allocated_slots<PathState>(std.num.min(l.connections, 1 + additional_paths))
+    reserve(mut budget, l, slot_cost(l), false)
 }
 
 priv fn serve(move l: Limits) -> u8
@@ -38,12 +43,15 @@ priv fn serve(move l: Limits) -> u8
     std.sys.Poll.register_fd(mut poll, wake, std.sys.Token { raw: 1 }, read)?
     let peers = Vec.with_capacity<Peer>(l.connections)
     assert peers.cap() == l.peer_slots
-    let r = Relay { peers: move peers, frame: new_frame(l), budget, poll }
+    let paths = Vec.with_capacity<PathState>(l.path_slots)
+    assert paths.cap() == l.path_slots
+    let r = Relay { peers: move peers, paths: move paths, budget, poll }
     let startup = "event=ready port=${l.port} max=${l.connections} bytes=${budget.total} stream=${budget.stream}"
     startup.push(" process_limit=${l.process_bytes} stream_limit=${l.stream_bytes}")
     startup.push(" peer_size=${std.mem.size_of<Peer>()} slot_size=${std.mem.size_of<Option<Pending>>()}")
     startup.push(" packet_size=${std.mem.size_of<Packet>()} overhead=${packet_cost(0)}")
     startup.push(" peer_slots=${l.peer_slots} queue_slots=${l.queue_slots} frame_slots=${l.frame_slots}")
+    startup.push(" path_slots=${l.path_slots} path_size=${std.mem.size_of<PathState>()} frame_reserve=${frame_reserve(l)} control_bytes=$CONTROL_BYTES")
     log_line(mut r.stats, startup)
     let result = try run_loop(mut r, l, listener, signals)
     finish(move r, l)
@@ -79,4 +87,5 @@ test "connection slots must fit the remaining process budget before allocation" 
     refund(mut budget, held, false)
     assert reserve_peers(mut budget, mut l)
     assert budget.total > 0 && budget.stream == 0
+    assert l.path_slots > 0 && l.path_slots < l.peer_slots
 }

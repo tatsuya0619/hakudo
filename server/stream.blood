@@ -149,8 +149,7 @@ priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget
     } else { return "" }
     let reason = queue_limit(q, l, data.len() + 4, now)
     if !reason.is_empty() { return reason }
-    let .Some(p) = make_packet(mut b, l, data.view_of(), .Rtcp, 0, 0, 0) else { return "process_limit" }
-    enqueue(mut q, mut b, move p, s.rtcp, now)
+    if !enqueue_control(mut q, mut b, l, data.view_of(), .Rtcp, s.rtcp, now) { return "process_limit" }
     ""
 }
 

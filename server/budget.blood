@@ -14,6 +14,7 @@ priv fn allocated_slots<T: ?Discard>(requested: u64) -> u64 {
 priv struct Budget {
     total: u64 = 0,
     stream: u64 = 0,
+    prepaid: u64 = 0,
     peak: u64 = 0,
     peak_stream: u64 = 0,
     refs: u64 = 0,
@@ -21,13 +22,18 @@ priv struct Budget {
     queued: u64 = 0,
 }
 
+priv fn process_cost(b: Budget, bytes: u64, media: bool) -> u64 {
+    if !media || b.stream >= b.prepaid { return bytes }
+    bytes - std.num.min(bytes, b.prepaid - b.stream)
+}
+
 priv fn fits(b: Budget, l: Limits, bytes: u64, media: bool) -> bool {
-    bytes <= l.process_bytes - b.total && (!media || bytes <= l.stream_bytes - b.stream)
+    process_cost(b, bytes, media) <= l.process_bytes - b.total && (!media || bytes <= l.stream_bytes - b.stream)
 }
 
 priv fn reserve(mut b: Budget, l: Limits, bytes: u64, media: bool) -> bool {
     if !fits(b, l, bytes, media) { return false }
-    b.total += bytes
+    b.total += process_cost(b, bytes, media)
     b.peak = std.num.max(b.peak, b.total)
     if media {
         b.stream += bytes
@@ -37,8 +43,8 @@ priv fn reserve(mut b: Budget, l: Limits, bytes: u64, media: bool) -> bool {
 }
 
 priv fn refund(mut b: Budget, bytes: u64, media: bool) {
-    b.total -= bytes
     if media { b.stream -= bytes }
+    b.total -= process_cost(b, bytes, media)
 }
 
 priv fn packet_cost(cap: u64) -> u64 {
@@ -57,4 +63,19 @@ test "stream and process budgets reject before allocation" {
     refund(mut b, 40, false)
     assert b.total == 0 && b.stream == 0
     assert b.peak == 100 && b.peak_stream == 60
+}
+
+test "the process pays only for media above the path reservation" {
+    let b = Budget { total: 90, stream: 10, prepaid: 30 }
+    let l = Limits { process_bytes: 100, stream_bytes: 40 }
+    assert reserve(mut b, l, 15, true)
+    assert b.total == 90 && b.stream == 25
+    assert !reserve(mut b, l, 11, false)
+    assert !reserve(mut b, l, 16, true)
+    assert reserve(mut b, l, 15, true)
+    assert b.total == 100 && b.stream == 40
+    refund(mut b, 25, true)
+    assert b.total == 90 && b.stream == 15
+    refund(mut b, 5, true)
+    assert b.total == 90 && b.stream == 10
 }

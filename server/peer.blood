@@ -8,6 +8,7 @@ priv linear struct Peer {
     token: u64,
     port: u16,
     session: Session,
+    slot: u64 = UNBOUND,
     rx: Input,
     q: Queue,
     readable: bool = false,
@@ -38,21 +39,30 @@ priv fn queue_reply(mut p: Peer, mut b: Budget, l: Limits, reply: str, now: u64)
         reason = queue_limit(p.q, l, reply.len(), now)
     }
     if !reason.is_empty() { terminate(mut p, reason); return }
-    let .Some(r) = make_packet(mut b, l, reply, .Response, 0, 0, 0) else {
+    if !enqueue_control(mut p.q, mut b, l, reply, .Response, 0, now) {
         terminate(mut p, "process_limit")
-        return
     }
-    enqueue(mut p.q, mut b, move r, 0, now)
 }
 
-priv fn handle_request(mut p: Peer, mut src: Source, mut b: Budget, l: Limits, head: Request,
-    size: u64, now: u64) needs { std.sys.Random } {
+priv fn handle_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
+    head: Request, size: u64, now: u64) needs { std.sys.Random } {
     let reason = ""
-    let body = p.rx.bytes.view_of()[p.rx.header..size]
-    let status = transition(mut p.session, mut src.path, p.token, head, body, mut reason)
+    let status = if p.slot == UNBOUND {
+        open_request(mut p, mut paths, mut b, l, head, size, mut reason)
+    } else {
+        let body = p.rx.bytes.view_of()[p.rx.header..size]
+        transition(mut p.session, mut paths[p.slot].source.path, p.token, head, body, mut reason)
+    }
     p.status = status
-    let reply = response(head, status, p.session, src.path, l)
-    queue_reply(mut p, mut b, l, reply, now)
+    if p.slot == UNBOUND {
+        queue_reply(mut p, mut b, l, response(head, status, p.session, Publication {}, l), now)
+    } else {
+        let slot = p.slot
+        let reply = response(head, status, p.session, paths[slot].source.path, l)
+        let local = path_budget(b, paths[slot])
+        queue_reply(mut p, mut local, l, reply, now)
+        settle(mut b, mut paths[slot], local)
+    }
     if !p.reason.is_empty() { return }
     if status != 200 { after_writes(mut p, reason); return }
     if head.method == "TEARDOWN" { after_writes(mut p, "teardown"); return }
@@ -77,11 +87,15 @@ priv fn receive(mut p: Peer) needs { std.sys.Net } {
     }
 }
 
-priv fn read_turn(mut p: Peer, mut src: Source, mut frame: Frame, mut b: Budget, l: Limits, now: u64)
+priv fn pending_frame(p: Peer, paths: Vec<PathState>) -> bool {
+    is_source(p.session) && paths[p.slot].frame.complete
+}
+
+priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits, now: u64)
     -> u64 needs { std.sys.Net, std.sys.Random } {
     if p.readable && p.rx.bytes.is_empty() { receive(mut p) }
     for _i in 0u64..16 {
-        if !p.reason.is_empty() || frame.complete && is_source(p.session) { break }
+        if !p.reason.is_empty() || pending_frame(p, paths) { break }
         if p.rx.bytes.is_empty() { break }
         if p.rx.since == 0 { p.rx.since = now }
         let source = p.session.stage is .Recording
@@ -95,19 +109,24 @@ priv fn read_turn(mut p: Peer, mut src: Source, mut frame: Frame, mut b: Budget,
             .Reject { reason } => {
                 if reason == "header_length" {
                     let head = parse_request(p.rx.bytes.view_of()[..l.header_bytes])
-                    let reply = response(head, 400, p.session, src.path, l)
-                    queue_reply(mut p, mut b, l, reply, now)
-                    if p.reason.is_empty() { p.status = 400; after_writes(mut p, reason) }
+                    head.status = 400
+                    handle_request(mut p, mut paths, mut b, l, head, p.rx.header, now)
+                    if p.drain { p.reason = reason.clone() }
                 } else { terminate(mut p, reason) }
             },
             .Request { head, size } => {
-                handle_request(mut p, mut src, mut b, l, head, size, now)
+                handle_request(mut p, mut paths, mut b, l, head, size, now)
                 consumed(mut p.rx, size, now)
             },
             .Block { channel, size } => {
+                let slot = p.slot
                 let reason = if channel == p.session.rtp {
                     p.session.until = now + l.publisher_ns
-                    match ingest(mut src, mut frame, mut b, l, p.rx.bytes.view_of()[4..size], now) {
+                    let local = path_budget(b, paths[slot])
+                    let result = ingest(mut paths[slot].source, mut paths[slot].frame, mut local, l,
+                        p.rx.bytes.view_of()[4..size], now)
+                    settle(mut b, mut paths[slot], local)
+                    match result {
                         .Done => "",
                         .Pressure(cost) => return cost,
                         .Invalid(reason) => reason,
@@ -115,7 +134,7 @@ priv fn read_turn(mut p: Peer, mut src: Source, mut frame: Frame, mut b: Budget,
                 } else {
                     p.reports += 1
                     if !source { p.session.until = now + l.session_ns }
-                    report_received(mut src, mut p.session, p.rx.bytes.view_of()[4..size], now)
+                    report_received(mut paths[slot].source, mut p.session, p.rx.bytes.view_of()[4..size], now)
                 }
                 if !reason.is_empty() { terminate(mut p, reason) }
                 consumed(mut p.rx, size, now)
@@ -123,7 +142,7 @@ priv fn read_turn(mut p: Peer, mut src: Source, mut frame: Frame, mut b: Budget,
         }
         if _i == 15 && !p.rx.bytes.is_empty() { p.readable = true }
     }
-    if frame.complete && is_source(p.session) && !p.rx.bytes.is_empty() { p.readable = true }
+    if pending_frame(p, paths) && !p.rx.bytes.is_empty() { p.readable = true }
     0
 }
 

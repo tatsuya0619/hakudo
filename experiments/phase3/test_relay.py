@@ -24,6 +24,14 @@ def fd_count(pid):
     return macos.process(pid)[2]
 
 
+def connection_bytes(ready):
+    return 2048 + int(ready["queue_slots"]) * int(ready["slot_size"]) + int(ready["control_bytes"])
+
+
+def single_path_bytes(ready):
+    return int(ready["bytes"]) - (int(ready["path_slots"]) - 1) * int(ready["path_size"])
+
+
 requires_resync = unittest.skipUnless(sys.platform == "darwin", "--resync 1 requires macOS")
 
 
@@ -139,6 +147,109 @@ class RelayTests(unittest.TestCase):
         self.assertNotIn(name, self.client().play().sdp)
         self.assertNotIn(name, (self.directory / "server.log").read_bytes())
 
+    def test_paths_isolate_media_partial_frames_and_new_generations(self):
+        self.start()
+        name = "/floor/Cam-2"
+        first = self.client().publish()
+        second = self.client(6, path=name).publish(SDP.replace(b"96", b"127"))
+        a = self.client(4).play()
+        b = self.client(254, path=name).play()
+        self.assertIn(b"a=rtpmap:127 H264", b.sdp)
+        self.assertIn(b"a=rtpmap:96 H264", a.sdp)
+        self.client(path=name + "/").call("ANNOUNCE", 455, body=SDP)
+        self.client(path=name.lower()).call("DESCRIBE", 404)
+        left = rtp(1, b"\x7c\x85\x80", marker=False)
+        right = rtp(2, b"\x7c\x45\x01", timestamp=3000)
+        first.send(left)
+        packet = rtp(1, KEY + b"second", payload_type=127)
+        second.send(packet)
+        b.expect(packet)
+        first.send(right)
+        a.expect(left, right)
+        old = self.client()
+        old.call("DESCRIBE")
+        first.call("TEARDOWN")
+        self.closed(a)
+        self.closed(old)
+        self.client().call("DESCRIBE", 404)
+        for n in range(2, 6):
+            source = self.client().publish()
+            fresh = self.client().play()
+            one = rtp(1, KEY + bytes([n]))
+            two = rtp(n, DELTA + bytes([n]), payload_type=127)
+            source.send(one)
+            second.send(two)
+            fresh.expect(one)
+            b.expect(two)
+            source.call("TEARDOWN")
+            self.closed(fresh)
+        second.call("TEARDOWN")
+        self.closed(b)
+        wait_for(self.directory, "idle")
+        ends = entries(self.directory, "source_end")
+        self.assertEqual(len({e["gen"] for e in ends}), 6)
+        self.assertEqual(ends[-1]["frames"], "5")
+        self.assertNotIn(name, (self.directory / "server.log").read_text())
+
+    def test_deferred_viewers_receive_complete_frames_on_both_paths(self):
+        self.start()
+        groups = []
+        for name in ("/live", "/b"):
+            source = self.client(path=name).publish()
+            viewers = [self.client(i * 2, path=name).play() for i in range(10)]
+            packets = [
+                rtp(n, b"\x7c" + bytes([flag, 0x80]) + name.encode(), timestamp=3000, marker=n == 120)
+                for n, flag in enumerate([0x85] + [0x05] * 118 + [0x45], 1)
+            ]
+            groups.append((source, viewers, packets))
+        for source, _, packets in groups:
+            source.send(*packets, rtp(121, DELTA))
+        for _, viewers, packets in groups:
+            for viewer in viewers:
+                viewer.expect(*packets, rtp(121, DELTA))
+
+    def test_bound_requests_cannot_switch_paths(self):
+        self.start()
+        first = self.client().publish()
+        second = self.client(path="/live/other").publish()
+        reader = self.client(path="/live/other").play()
+        pending = self.client()
+        pending.call("DESCRIBE")
+        pending.url = second.url
+        pending.setup(False, 404)
+        reader2 = self.client().play()
+        reader2.url = second.url
+        reader2.call("TEARDOWN", 404)
+        first.url = second.url
+        first.call("TEARDOWN", 404)
+        second.send(rtp(1))
+        reader.expect(rtp(1))
+        self.assertEqual(self.reason(first), "rtsp_error")
+
+    def test_one_path_exhausts_its_media_budget_while_another_sends(self):
+        with relay(BINARY, self.base / "layout"):
+            layout = wait_for(self.base / "layout", "ready")
+        packet = rtp(1)
+        cap = int(layout["stream"]) + 2 * 128 * int(layout["slot_size"]) + len(packet) + int(layout["overhead"])
+        self.start("--stream-bytes", cap)
+        a = self.client().publish()
+        b = self.client(path="/b").publish()
+        av = self.client().play()
+        bv = self.client(path="/b").play()
+        a.send(packet)
+        av.expect(packet)
+        b.send(packet)
+        bv.expect(packet)
+        a.send(rtp(2, DELTA + b"x"))
+        self.closed(av)
+        self.assertEqual(self.reason(a), "stream_limit")
+        b.send(rtp(2, DELTA))
+        bv.expect(rtp(2, DELTA))
+        b.call("TEARDOWN")
+        self.closed(bv)
+        idle = wait_for(self.directory, "idle")
+        self.assertEqual(int(idle["peak_stream"]), cap)
+
     def test_response_codes_and_rejected_reader_leave_others_intact(self):
         self.start()
         self.client().call("PLAY", 455)
@@ -220,6 +331,64 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(
             [int(row[k]) for k in ("duplicate", "late", "missing", "damaged", "incomplete")], [1, 1, 1, 1, 2]
         )
+
+    def test_republish_while_old_viewer_drains(self):
+        self.start("--send-buffer", 4096, "--queue-ms", 3000, "--queue-packets", 512, "--queue-bytes", 524288)
+        source = self.client().publish()
+        old = self.client(rcvbuf=4096).play()
+        packets = [rtp(n, KEY + bytes(1186)) for n in range(1, 251)]
+        source.send(*packets)
+        source.call("TEARDOWN")
+        ended = wait_for(self.directory, "source_end")
+        self.assertEqual(ended["frames"], "250")
+        self.assertNotIn(str(old.port), [r["port"] for r in entries(self.directory, "closed")])
+        replacement = self.client().publish(SDP.replace(b"96", b"127"))
+        fresh = self.client().play()
+        packet = rtp(1, KEY + b"new", payload_type=127)
+        replacement.send(packet)
+        fresh.expect(packet)
+        old.expect(*packets)
+        self.closed(old)
+        self.assertEqual(self.reason(old), "source_end")
+        packet = rtp(2, DELTA, payload_type=127)
+        replacement.send(packet)
+        fresh.expect(packet)
+        replacement.call("TEARDOWN")
+        self.closed(fresh)
+        wait_for(self.directory, "idle")
+        self.assertEqual(len({e["gen"] for e in entries(self.directory, "source_end")}), 2)
+
+    def test_reports_follow_each_path_across_slot_reuse(self):
+        self.start("--rtcp-ms", 200)
+        a = self.client().publish()
+        b = self.client(path="/b").publish()
+        one = self.client().play()
+        two = self.client(path="/b").play()
+
+        def send(source, ssrc, ntp, seq):
+            sr = struct.pack("!BBHIIIIII", 128, 200, 6, ssrc, ntp, 456, 789, seq, seq * 2)
+            source.socket.sendall(block(1, sr) + block(0, rtp(seq, ssrc=ssrc)))
+
+        def report(source, viewer, ssrc, ntp):
+            rr = source.read_block(report=True)
+            self.assertEqual(rr[1], 201)
+            self.assertEqual(struct.unpack_from("!II", rr, 4), (viewer.ssrc, ssrc))
+            self.assertEqual(struct.unpack_from("!I", rr, 24)[0], ntp << 16)
+
+        send(a, 101, 21, 1)
+        send(b, 102, 22, 1)
+        one.expect(rtp(1, ssrc=101))
+        two.expect(rtp(1, ssrc=102))
+        report(a, one, 101, 21)
+        report(b, two, 102, 22)
+        a.socket.sendall(block(1, bye(101)))
+        self.assertEqual(self.reason(one), "source_end")
+        c = self.client(path="/c").publish()
+        three = self.client(path="/c").play()
+        send(b, 102, 23, 2)
+        send(c, 103, 24, 1)
+        report(b, two, 102, 23)
+        report(c, three, 103, 24)
 
     def test_reports_terminate_at_socket_and_bye_is_scoped(self):
         self.start("--rtcp-ms", 120)
@@ -342,7 +511,7 @@ class RelayTests(unittest.TestCase):
         flags = ["--max-connections", "10000"]
         with relay(BINARY, self.base / "layout", *flags):
             ready = wait_for(self.base / "layout", "ready")
-        fixed = int(ready["bytes"])
+        fixed = single_path_bytes(ready)
         flags.extend(["--stream-bytes", ready["stream"], "--process-bytes"])
         command = [BINARY, "--port", "0", *flags, str(fixed - 1)]
         result = subprocess.run(command, capture_output=True, timeout=5, check=False)
@@ -353,6 +522,7 @@ class RelayTests(unittest.TestCase):
         self.start(*flags, fixed)
         exact = wait_for(self.directory, "ready")
         self.assertEqual(int(exact["bytes"]), fixed)
+        self.assertEqual(int(exact["path_slots"]), 1)
         self.assertEqual(int(exact["process_limit"]), fixed)
         self.assertEqual(exact["stream_limit"], ready["stream"])
         self.closed(self.client())
@@ -499,11 +669,64 @@ class RelayTests(unittest.TestCase):
             else:
                 self.assertEqual(int(final["peak_stream"]), exact)
 
+    def test_path_slots_follow_the_process_budget_and_are_reusable(self):
+        with relay(BINARY, self.base / "layout"):
+            layout = wait_for(self.base / "layout", "ready")
+        connection = connection_bytes(layout)
+        cap = single_path_bytes(layout) + int(layout["path_size"]) + int(layout["stream"])
+        cap += 2 * int(layout["frame_reserve"]) + 5 * connection
+        self.start("--process-bytes", cap, "--stream-bytes", cap)
+        self.assertEqual(wait_for(self.directory, "ready")["path_slots"], "2")
+        a = self.client().publish()
+        b = self.client(path="/b").publish()
+        av = self.client().play()
+        bv = self.client(path="/b").play()
+        third = self.client(path="/c")
+        third.call("ANNOUNCE", 503, body=SDP)
+        self.assertEqual(self.reason(third), "process_limit")
+        a.call("TEARDOWN")
+        self.closed(av)
+        c = self.client(path="/c").publish()
+        cv = self.client(path="/c").play()
+        b.send(rtp(1))
+        c.send(rtp(1, KEY + b"new"))
+        bv.expect(rtp(1))
+        cv.expect(rtp(1, KEY + b"new"))
+        b.call("TEARDOWN")
+        c.call("TEARDOWN")
+        self.assertEqual(int(wait_for(self.directory, "idle")["peak"]), cap)
+
+    def test_full_process_still_sends_video_keepalives_and_reports(self):
+        with relay(BINARY, self.base / "layout"):
+            layout = wait_for(self.base / "layout", "ready")
+        connection = connection_bytes(layout)
+        cap = single_path_bytes(layout) + int(layout["frame_reserve"]) + 3 * connection
+        self.start("--process-bytes", cap, "--stream-bytes", cap, "--rtcp-ms", 250)
+        source = self.client().publish()
+        reader = self.client().play()
+        source.send(rtp(1))
+        reader.expect(rtp(1))
+        pending = self.client(path="/another")
+        wait_for(self.directory, "accepted", 3)
+        self.closed(self.client())
+        self.assertEqual(wait_for(self.directory, "refused")["reason"], "memory_limit")
+        source.call("GET_PARAMETER")
+        report = reader.read_block(report=True)
+        self.assertEqual(struct.unpack_from("!I", report, 4)[0], reader.ssrc)
+        pending.call("ANNOUNCE", 503, body=SDP)
+        self.assertEqual(self.reason(pending), "process_limit")
+        source.send(rtp(2, DELTA))
+        reader.expect(rtp(2, DELTA))
+        source.call("TEARDOWN")
+        self.closed(reader)
+        idle = wait_for(self.directory, "idle")
+        self.assertEqual(int(idle["peak"]), cap)
+
     def test_process_budget_declines_a_new_connection(self):
         with relay(BINARY, self.base / "layout"):
             ready = wait_for(self.base / "layout", "ready")
         initial_input = 2048
-        cap = int(ready["bytes"]) + 128 * int(ready["slot_size"]) + initial_input + 2048
+        cap = single_path_bytes(ready) + connection_bytes(ready) + 1024
         self.start("--process-bytes", cap, "--stream-bytes", cap)
         first = self.client()
         first.call("OPTIONS")
@@ -581,15 +804,20 @@ class RelayTests(unittest.TestCase):
         with relay(BINARY, self.base / "layout"):
             layout = wait_for(self.base / "layout", "ready")
         cap = int(layout["stream"]) + 3 * 128 * int(layout["slot_size"])
+        cap += len(rtp(1)) + int(layout["overhead"])
         self.start("--stream-bytes", cap)
         source = self.client().publish()
         viewer = self.client().play()
         extra = self.client()
-        extra.call("OPTIONS")
-        source.send(rtp(1))
-        viewer.expect(rtp(1))
+        extra.call("DESCRIBE")
+        idle = self.client()
+        idle.call("OPTIONS")
+        packet = rtp(1, KEY + b"x")
+        source.send(packet)
+        viewer.expect(packet)
         self.closed(extra)
         self.assertEqual(self.reason(extra), "stream_pressure")
+        idle.call("OPTIONS")
         source.call("TEARDOWN")
         self.closed(viewer)
         event = wait_for(self.directory, "source_end")
@@ -602,11 +830,17 @@ class RelayTests(unittest.TestCase):
         self.start("--stream-bytes", cap)
         source = self.client().publish()
         viewer = self.client().play()
+        self.client().call("DESCRIBE", 503)
         source.send(rtp(1))
         viewer.expect(rtp(1))
         extra = self.client()
+        extra.call("DESCRIBE", 503)
         self.closed(extra)
-        self.assertEqual(wait_for(self.directory, "refused")["reason"], "memory_limit")
+        self.assertEqual(self.reason(extra), "stream_limit")
+        other = self.client(path="/b").publish()
+        viewer_b = self.client(path="/b").play()
+        other.send(rtp(1))
+        viewer_b.expect(rtp(1))
         source.send(rtp(2, DELTA))
         viewer.expect(rtp(2, DELTA))
 
@@ -658,6 +892,10 @@ class RelayTests(unittest.TestCase):
         source = self.client().publish()
         fast = self.client(2).play()
         slow = self.client(6, rcvbuf=4096).play()
+        other = self.client(path="/b").publish()
+        viewer = self.client(path="/b").play()
+        other.send(rtp(1))
+        viewer.expect(rtp(1))
         for n in range(1, 301):
             packet = rtp(n, (KEY if n == 1 else DELTA) + bytes(1186))
             source.send(packet)
@@ -669,6 +907,8 @@ class RelayTests(unittest.TestCase):
             received += 1
             slow.expect(rtp(received, (KEY if received == 1 else DELTA) + bytes(1186)))
         slow.reply()
+        other.send(rtp(2, DELTA))
+        viewer.expect(rtp(2, DELTA))
         self.assertLess(received, 300)
         self.assertGreater(received, 0)
         first = rtp(302, b"\x7c\x85\x80", marker=False)
@@ -682,6 +922,8 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(int(row["skipped"]), 301 - received)
         self.assertEqual(int(row["resumes"]), 1)
         self.assertEqual(int(row["rtp"]), received + 3)
+        other.send(rtp(3, DELTA))
+        viewer.expect(rtp(3, DELTA))
 
     @requires_resync
     def test_resync_does_not_keep_a_stalled_session_forever(self):
@@ -736,16 +978,22 @@ class RelayTests(unittest.TestCase):
         source = self.client().publish()
         healthy = self.client().play()
         stuck = self.client(rcvbuf=4096).play()
+        other = self.client(path="/room/b").publish()
+        second = self.client(path="/room/b").play()
         for n in range(1, 1501):
             data = rtp(n, KEY + bytes(1186))
             source.send(data)
             healthy.expect(data)
+            other.send(rtp(n))
+            second.expect(rtp(n))
             if n % 10 == 0 and entries(self.directory, "closed"):
                 break
         self.assertEqual(self.reason(stuck), "queue_bytes")
         self.assertEqual(int(entries(self.directory, "closed")[0]["peak_bytes"]), 2408)
         source.call("TEARDOWN")
         self.closed(healthy)
+        other.send(rtp(n + 1, DELTA))
+        second.expect(rtp(n + 1, DELTA))
 
 
 if __name__ == "__main__":

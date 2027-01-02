@@ -25,6 +25,7 @@ priv struct Limits {
     send_buffer: u64 = 0,
     resync: bool = false,
     peer_slots: u64 = 0,
+    path_slots: u64 = 0,
     queue_slots: u64 = 0,
     frame_slots: u64 = 0,
 }
@@ -37,9 +38,10 @@ priv fn usage() -> str {
     text.push("       [--header-bytes 16384] [--sdp-bytes 65536] [--rtp-bytes ${MAX_RTP_BYTES}] [--rtcp-bytes 4096]\n")
     text.push("       [--request-ms 5000] [--publisher-ms 10000] [--session-ms 60000]\n")
     text.push("RTSP/TCP on 127.0.0.1 only. Use --port 0 to select a free port.\n")
-    text.push("--max-connections counts the publisher, viewers and pending connections (default 1024).\n")
+    text.push("--max-connections counts all publishers, viewers and pending connections (default 1024).\n")
     text.push("The soft file descriptor limit minus 16 caps connections. Memory may limit them further.\n")
-    text.push("--process-bytes includes --stream-bytes. Both must be positive and at most 1 GiB.\n")
+    text.push("--stream-bytes limits each path. --process-bytes covers all paths and pending connections.\n")
+    text.push("Both must be positive and at most 1 GiB. The path limit cannot exceed the process limit.\n")
     text.push("On macOS, --resync 1 skips unsent frames and resumes at the next IDR when possible.\n")
     text
 }

@@ -154,7 +154,6 @@ test "an ANNOUNCE rejection drains the 415 unless its queue limit takes preceden
         for limit in [1u64, 1024] {
             let l = Limits { queue_bytes: limit }
             let b = Budget {}
-            let src = Source {}
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             let p = Peer {
                 fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
@@ -163,8 +162,14 @@ test "an ANNOUNCE rejection drains the 415 unless its queue limit takes preceden
             let body = publisher_sdp_fixture().replace("H264", "H265")
             let req = announce_request(body, "application/sdp")
             p.rx.bytes.push_str(body)
-            handle_request(mut p, mut src, mut b, l, req, body.len(), 1)
-            assert p.status == 415 && src.path.owner == 0 && p.session.stage is .Idle
+            let paths: Vec<PathState> = []
+            handle_request(mut p, mut paths, mut b, l, req, body.len(), 1)
+            assert p.status == 415 && paths.len() == 0 && p.session.stage is .Idle
+            Vec.drain_with(move paths) { move path =>
+                let PathState { frame, .. } = move path
+                close_frame(move frame, mut b)
+                assert false
+            }
             if limit == 1 {
                 assert p.reason == "queue_bytes" && !p.drain && p.q.count == 0
             } else {

@@ -172,3 +172,24 @@ test "batch writes preserve per-viewer channels and continue partway through a l
         assert b.refs == 0 && b.total == 0
     }
 }
+
+test "a connection keeps its control credit across partial writes and failed requests" {
+    let l = Limits { packets: 4, process_bytes: CONTROL_BYTES }
+    let q = new_queue(l)
+    let b = Budget {}
+    assert reserve(mut b, l, CONTROL_BYTES, false)
+    q.control_room = CONTROL_BYTES.to_u16()
+    let text = "x".repeat(700)
+    assert enqueue_control(mut q, mut b, l, text, .Response, 0, 1)
+    let left = CONTROL_BYTES - packet_cost(700)
+    assert q.control_room.to_u64() == left && b.total == CONTROL_BYTES
+    advance(mut q, mut b, 699, 2)
+    assert !enqueue_control(mut q, mut b, l, text, .Response, 0, 2)
+    assert q.control_room.to_u64() == left && b.total == CONTROL_BYTES && b.queued == 1
+    assert enqueue_control(mut q, mut b, l, b"report", .Rtcp, 1, 2)
+    advance(mut q, mut b, 1, 3)
+    assert q.control_room.to_u64() == CONTROL_BYTES - packet_cost(6)
+    assert enqueue_control(mut q, mut b, l, text, .Response, 0, 4)
+    close_queue(move q, mut b, 5)
+    assert b.peak == CONTROL_BYTES && b.total == 0 && b.refs == 0 && b.bodies == 0 && b.queued == 0
+}

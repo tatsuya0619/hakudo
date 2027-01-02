@@ -1,5 +1,7 @@
 namespace hakudo
 
+priv const NAME_BYTES: u64 = 128
+
 @derive(Copy, Eq)
 priv enum Target { Aggregate, PublisherTrack, ViewerTrack }
 
@@ -42,7 +44,7 @@ priv fn rtsp_token(value: [u8]) -> bool {
 
 priv fn stream_name(path: view str) -> str {
     let .Ok(name) = try path.strip_prefix("/") else { return "" }
-    if name.is_empty() || name.len() > 128 { return "" }
+    if name.is_empty() || name.len() > NAME_BYTES { return "" }
     let bytes: [u8] = name
     let start = 0u64
     for i in 0u64..(name.len() + 1) {
