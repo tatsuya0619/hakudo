@@ -6,15 +6,18 @@ import hashlib
 import os
 import re
 import subprocess
+import tempfile
 import time
+from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
 
-from fixture import listener, probe
+from fixture import FPS, listener, probe
 from run import server, terminate
 
 
-def watch(url, directory, publisher, *, extra_args=()):
+@contextmanager
+def ffplay(url, output, extra_args=()):
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIODRIVER="dummy")
     cmd = [
         "ffplay",
@@ -30,20 +33,24 @@ def watch(url, directory, publisher, *, extra_args=()):
         *extra_args,
         url,
     ]
+    player = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=output, env=env)
+    try:
+        yield player
+    finally:
+        terminate(player)
+
+
+def watch(url, directory, publisher, *, extra_args=()):
     start = time.monotonic_ns()
     log = directory / "ffplay.log"
-    with log.open("wb") as output:
-        player = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=output, env=env)
-        try:
-            while player.poll() is None and time.monotonic_ns() - start < 10_000_000_000:
-                if b"checksum:" in log.read_bytes():
-                    break
-                time.sleep(0.005)
-            first = time.monotonic_ns() - start
-            if publisher.wait(timeout=14) != 0 or player.wait(timeout=6) != 0:
-                raise RuntimeError(f"client failure in {directory}")
-        finally:
-            terminate(player)
+    with log.open("wb") as output, ffplay(url, output, extra_args) as player:
+        while player.poll() is None and time.monotonic_ns() - start < 10_000_000_000:
+            if b"checksum:" in log.read_bytes():
+                break
+            time.sleep(0.005)
+        first = time.monotonic_ns() - start
+        if publisher.wait(timeout=14) != 0 or player.wait(timeout=6) != 0:
+            raise RuntimeError(f"client failure in {directory}")
     hashes = probe["showinfo_checksums"](log.read_bytes())
     if not hashes or first >= 10_000_000_000:
         raise RuntimeError(f"missing initial decode in {log}")
@@ -59,7 +66,7 @@ def command(limit, realtime, *, default_b_frames=False):
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=1280x720:rate=30",
+            f"testsrc2=size=1280x720:rate={FPS}",
             "-frames:v",
             "240",
             "-an",
@@ -121,8 +128,24 @@ def reference(*, frames=180, ffmpeg_defaults=False):
                 f"unexpected FFmpeg defaults: max={largest}, markers={len(timestamps)}, backwards={backwards}"
             )
         print("RTP backwards timestamps", backwards)
-    with listener() as (sock, url):
-        checksums = probe["decode"](sock, url, selected, sdp, frames)
+    return decode_reference(selected, sdp, frames)
+
+
+def decode_reference(blocks, sdp, frames):
+    with listener() as (sock, url), tempfile.TemporaryFile() as output, ffplay(url, output) as player:
+        conn, _ = sock.accept()
+        with conn, conn.makefile("rb") as src:
+            conn.settimeout(5)
+            probe["serve"](conn, src, url, blocks, sdp, max_blocks=0, timeout=8)
+        # The probe sends the whole clip at once. FFplay still plays it at the source rate.
+        status = player.wait(timeout=frames / FPS + 8)
+        output.seek(0)
+        log = output.read()
+    if status:
+        raise RuntimeError(log.decode(errors="replace"))
+    checksums = probe["showinfo_checksums"](log)
+    if len(checksums) != frames:
+        raise RuntimeError(f"direct reference decoded {len(checksums)} of {frames} frames")
     return hashlib.sha256(b"".join(checksums)).hexdigest()
 
 
