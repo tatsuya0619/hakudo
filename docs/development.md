@@ -182,7 +182,7 @@ python3 -B experiments/phase3/multistream.py "$work/multiple" --binary server/ha
 
 The first command uses the original `-bf 0 -pkt_size 1200` input. The second omits just these two overrides. It checks that the reference includes packets larger than 1,452 B, no packets larger than 1,472 B and at least one backwards step in presentation time. Each profile has its own reference.
 
-In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 frames of 720p H.264 video at 30 fps. Two FFplay viewers join midstream and decode 180 frames each. The test compares the ordered frame checksums against a direct decode without the relay. SDL uses a dummy video driver, so the test does not assess display quality or playback smoothness.
+In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 frames of 720p H.264 video at 30 fps. Two FFplay viewers join midstream and decode 180 frames each. Live FFplay viewers use `-noframedrop` so that a scheduling delay cannot make the player skip late frames before the checksum filter. The test compares the full sequence of frame checksums against a direct decode without the relay. SDL uses a dummy video driver, so the test does not assess display quality or playback smoothness.
 
 The [simultaneous test](../experiments/phase3/multistream.py) runs the two profiles on `/live` and `/floor/camera-2` with one FFplay viewer each. It requires all four connections to overlap and both sets of 180 decoded frames to match their respective references. Use the two `result.json` files from the same environment in the order shown above. Omit `--references` to generate both references directly.
 
