@@ -4,7 +4,7 @@
 
 **Hakudo uses the [MIT license](../LICENSE).** [Build it from source](../README.md#try-it-in-one-terminal). We have not released prebuilt binaries. The [distribution policy](decisions/0010-oss-distribution.md) calls for one executable on macOS. The owner will decide separately whether to distribute v0.1.0.
 
-[Source builds and playback tests](development.md#required-pr-and-ci-checks) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. Use a trusted, single-user machine. Each process relays one stream. The server does not support LAN access, audio, recording, authentication, or encryption.
+[Source builds and playback tests](development.md#required-pr-and-ci-checks) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. Use a trusted, single-user machine. One process can relay [multiple H.264 streams](relay.md#stream-names). The server does not support LAN access, audio, recording, authentication, or encryption.
 
 ## Source import
 

@@ -22,6 +22,7 @@ def watch(url, directory, publisher):
         "-nostats",
         "-autoexit",
         "-an",
+        "-noframedrop",
         "-vf",
         "showinfo",
         "-rtsp_transport",

@@ -1,32 +1,19 @@
 namespace hakudo
 
+priv const DEFER_AFTER_PACKETS: u64 = 1024
+
 priv linear struct Relay {
     peers: Vec<Peer>,
-    source: Source = Source {},
-    frame: Frame,
+    paths: Vec<PathState>,
     stats: Stats = Stats {},
     budget: Budget,
     poll: std.sys.Poller,
     stopping: u64 = 0,
+    cursor: u64 = 0,
 }
 
-priv fn peer_cost(l: Limits) -> u64 {
-    l.peer_slots * std.mem.size_of<Peer>()
-}
-
-priv fn source_cost(l: Limits) -> u64 {
-    let description = 4 * (l.sdp_bytes + 256)
-    let publisher_input = input_limit(l) + l.sdp_bytes
-    frame_cost(l) + description + publisher_input
-}
-
-priv fn admit(mut b: Budget, l: Limits, frame_storage: u64) -> bool {
-    let queue = queue_cost(l)
-    let input = input_cost(l)
-    if !fits(b, l, queue + frame_storage, true) || !fits(b, l, queue + input + frame_storage, false) {
-        return false
-    }
-    reserve(mut b, l, queue, true) && reserve(mut b, l, input, false)
+priv fn slot_cost(l: Limits) -> u64 {
+    l.peer_slots * std.mem.size_of<Peer>() + l.path_slots * std.mem.size_of<PathState>()
 }
 
 priv fn refuse(move fd: std.os.Fd, mut stats: Stats, reason: str) needs { std.sys.Net, std.os.Libc } {
@@ -57,13 +44,16 @@ priv fn accept_turn(mut r: Relay, listener: std.os.Fd, l: Limits)
             let set = try std.os.set_option(fd, std.os.SOL_SOCKET, std.os.SO_SNDBUF, l.send_buffer.to_i32())
             if set.is_err() { refuse(move fd, mut r.stats, "send_buffer"); continue }
         }
-        if !admit(mut r.budget, l, r.source.peak_cost) { refuse(move fd, mut r.stats, "memory_limit"); continue }
+        let cost = queue_cost(l) + input_cost(l) + CONTROL_BYTES
+        if !reserve(mut r.budget, l, cost, false) {
+            refuse(move fd, mut r.stats, "memory_limit")
+            continue
+        }
         let token = r.stats.accepted + 2
         let ready = std.sys.Interest.of(.Readable)
         let reg = try std.sys.Poll.register_fd(mut r.poll, fd.borrow(), std.sys.Token { raw: token }, ready)
         if reg.is_err() {
-            refund(mut r.budget, queue_cost(l), true)
-            refund(mut r.budget, input_cost(l), false)
+            refund(mut r.budget, cost, false)
             refuse(move fd, mut r.stats, "poll_register")
             continue
         }
@@ -72,6 +62,7 @@ priv fn accept_turn(mut r: Relay, listener: std.os.Fd, l: Limits)
         let rcv = std.os.get_option(fd, std.os.SOL_SOCKET, std.os.SO_RCVBUF) ?? 0
         let session = Session { until: std.sys.Clock.now() + l.request_ns }
         let q = new_queue(l)
+        q.control_room = CONTROL_BYTES.to_u16()
         assert q.slots.cap() == l.queue_slots
         let peer = Peer { fd: move fd, token, port, session, rx: new_input(l), q: move q }
         r.peers.push(move peer)
@@ -86,22 +77,44 @@ priv fn release_peer(move p: Peer, mut poll: std.sys.Poller, mut b: Budget, l: L
         log_line(mut stats, "event=error reason=poll_deregister token=${p.token}")
     }
     refund(mut b, p.rx.bytes.cap(), false)
-    refund(mut b, queue_cost(l), true)
+    refund(mut b, queue_cost(l), false)
     let Peer { fd, q, .. } = move p
     std.sys.Net.close_quiet(move fd)
     close_queue(move q, mut b, now)
 }
 
-priv fn end_source(mut r: Relay) needs { std.os.Libc } {
-    if !r.frame.complete && r.frame.bytes > 0 { r.source.incomplete += 1 }
-    log_source(mut r.stats, r.source)
-    clear_frame(mut r.frame, mut r.budget)
+priv fn end_source(mut r: Relay, slot: u64) needs { std.os.Libc } {
+    let owner = r.paths[slot].source.path.owner
+    if !r.paths[slot].frame.complete && r.paths[slot].frame.bytes > 0 { r.paths[slot].source.incomplete += 1 }
+    log_source(mut r.stats, r.paths[slot].source)
+    let local = path_budget(r.budget, r.paths[slot])
+    clear_frame(mut r.paths[slot].frame, mut local)
+    settle(mut r.budget, mut r.paths[slot], local)
     for i in 0u64..r.peers.len() {
-        if r.peers[i].session.generation == r.source.path.owner && r.peers[i].reason.is_empty() {
+        if r.peers[i].session.generation == owner && r.peers[i].reason.is_empty() {
             after_writes(mut r.peers[i], "source_end")
         }
     }
-    r.source = Source {}
+    let name = r.paths[slot].source.path.name.clone()
+    r.paths[slot].source = Source { path: Publication { name } }
+}
+
+priv fn detach(mut r: Relay, slot: u64, l: Limits) {
+    r.paths[slot].charged -= queue_cost(l)
+    r.paths[slot].prepaid -= queue_cost(l)
+    r.paths[slot].members -= 1
+    if r.paths[slot].members != 0 { return }
+    let .Ok(path) = try r.paths.swap_remove(slot) else { assert false; return }
+    assert path.source.path.owner == 0 && path.charged == source_cost(l)
+    let PathState { frame, prepaid, .. } = move path
+    close_frame(move frame, mut r.budget)
+    let keep = if r.paths.len() == 0 { source_cost(l) } else { 0u64 }
+    refund(mut r.budget, prepaid - keep, false)
+    if slot < r.paths.len() {
+        for i in 0u64..r.peers.len() {
+            if r.peers[i].slot == r.paths.len() { r.peers[i].slot = slot }
+        }
+    }
 }
 
 priv fn reap(mut r: Relay, l: Limits, now: u64) needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
@@ -115,21 +128,29 @@ priv fn reap(mut r: Relay, l: Limits, now: u64) needs { std.os.Libc, std.sys.Net
         let .Ok(p) = try r.peers.swap_remove(i) else { assert false; break }
         r.stats.closed += 1
         log_close(mut r.stats, p, now)
-        let ended = p.token == r.source.path.owner
-        release_peer(move p, mut r.poll, mut r.budget, l, now, mut r.stats)
+        let slot = p.slot
+        if slot == UNBOUND {
+            release_peer(move p, mut r.poll, mut r.budget, l, now, mut r.stats)
+            continue
+        }
+        let ended = p.token == r.paths[slot].source.path.owner
+        let local = path_budget(r.budget, r.paths[slot])
+        release_peer(move p, mut r.poll, mut local, l, now, mut r.stats)
+        settle(mut r.budget, mut r.paths[slot], local)
         if ended {
-            end_source(mut r)
+            end_source(mut r, slot)
             i = 0
         }
+        detach(mut r, slot, l)
     }
     if before != 0 && r.peers.len() == 0 { log_totals(mut r.stats, "idle", r.budget) }
 }
 
-priv fn reclaim(mut r: Relay, l: Limits, cost: u64) {
+priv fn reclaim(mut r: Relay, l: Limits, slot: u64, cost: u64) {
     let at = std.u64.MAX
     let slow = r.peers.len()
     for i in 0u64..r.peers.len() {
-        if !is_reader(r.peers[i].session) { continue }
+        if r.peers[i].slot != slot || !is_reader(r.peers[i].session) { continue }
         let first = oldest_rtp(r.peers[i].q)
         if first < at {
             at = first
@@ -144,7 +165,7 @@ priv fn reclaim(mut r: Relay, l: Limits, cost: u64) {
     let candidate = r.peers.len()
     for i in 0u64..r.peers.len() {
         let s = r.peers[i].session
-        let preparing = s.stage is .Idle | .Described | .PlaySetup
+        let preparing = r.peers[i].slot == slot && (s.stage is .Described | .PlaySetup)
         if preparing && r.peers[i].token > newest {
             newest = r.peers[i].token
             candidate = i
@@ -155,8 +176,8 @@ priv fn reclaim(mut r: Relay, l: Limits, cost: u64) {
         return
     }
     for i in 0u64..r.peers.len() {
-        if r.peers[i].token == r.source.path.owner {
-            let reason = if r.budget.stream + cost > l.stream_bytes { "stream_limit" } else { "process_limit" }
+        if r.peers[i].token == r.paths[slot].source.path.owner {
+            let reason = if r.paths[slot].charged + cost > l.stream_bytes { "stream_limit" } else { "process_limit" }
             terminate(mut r.peers[i], reason)
             break
         }
@@ -176,13 +197,18 @@ priv fn dispatch(mut r: Relay, event: std.sys.PollEvent) {
 priv fn read_ready(mut r: Relay, l: Limits, now: u64)
     needs { std.sys.Net, std.sys.Random } {
     for i in 0u64..r.peers.len() {
-        check_timeout(mut r.peers[i], mut r.budget, l, now)
+        let slot = r.peers[i].slot
+        if slot != UNBOUND && l.resync && r.peers[i].q.count > 0 {
+            let local = path_budget(r.budget, r.paths[slot])
+            check_timeout(mut r.peers[i], mut local, l, now)
+            settle(mut r.budget, mut r.paths[slot], local)
+        } else { check_timeout(mut r.peers[i], mut r.budget, l, now) }
         if !r.peers[i].reason.is_empty() || !r.peers[i].readable { continue }
-        if r.frame.complete && r.peers[i].token == r.source.path.owner { continue }
-        let cost = read_turn(mut r.peers[i], mut r.source, mut r.frame, mut r.budget, l, now)
+        if pending_frame(r.peers[i], r.paths) { continue }
+        let cost = read_turn(mut r.peers[i], mut r.paths, mut r.budget, l, now)
         if cost != 0 {
             r.peers[i].readable = true
-            reclaim(mut r, l, cost)
+            reclaim(mut r, l, r.peers[i].slot, cost)
         }
     }
 }
@@ -198,7 +224,7 @@ priv fn offer(mut p: Peer, src: Source, f: Frame, mut b: Budget, l: Limits, now:
         p.session.wait_at = src.path.last_input
     }
     if !f.complete || p.session.frame >= src.path.frame { return true }
-    if work >= 1024 { return false }
+    if work >= DEFER_AFTER_PACKETS { return false }
     if p.session.recovering && f.idr && p.writable && !p.retry_idr && oldest_rtp(p.q) != std.u64.MAX {
         p.retry_idr = true
         return false
@@ -214,31 +240,62 @@ priv fn offer(mut p: Peer, src: Source, f: Frame, mut b: Budget, l: Limits, now:
     true
 }
 
+priv fn write_path(mut p: Peer, mut path: PathState, mut poll: std.sys.Poller, mut b: Budget,
+    l: Limits, now: u64, mut work: u64) -> bool
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
+    if p.reason.is_empty() && p.q.count == 0 && p.session.report_at != 0 && now >= p.session.report_at {
+        let reason = send_report(mut p.session, mut p.q, mut path.source, mut b, l, now)
+        if !reason.is_empty() { terminate(mut p, reason) }
+    }
+    let empty = p.q.count == 0
+    let done = offer(mut p, path.source, path.frame, mut b, l, now, mut work)
+    let count = p.q.count
+    let batch = empty && count > 1 && count <= TURN_PACKETS && p.reason.is_empty()
+        && path.frame.bytes <= path.frame.batch.cap()
+    if batch { stage_frame(mut path.frame.batch, path.frame.packets, p.session.rtp) }
+    let wire: [u8] = if batch { path.frame.batch.view_of() } else { b"" }
+    write_turn(mut p, mut poll, mut b, l, wire, now)
+    done
+}
+
 priv fn write_ready(mut r: Relay, l: Limits, now: u64)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
     let work = 0u64
-    let done = true
-    for i in 0u64..r.peers.len() {
-        if r.peers[i].reason.is_empty() && r.peers[i].q.count == 0
-            && r.peers[i].session.report_at != 0 && now >= r.peers[i].session.report_at {
-            let reason = send_report(mut r.peers[i].session, mut r.peers[i].q, mut r.source, mut r.budget, l, now)
-            if !reason.is_empty() { terminate(mut r.peers[i], reason) }
+    let n = r.peers.len()
+    let start = if r.cursor < n { r.cursor } else { 0u64 }
+    let next = n
+    for offset in 0u64..n {
+        let i = start + offset
+        if i >= n { i -= n }
+        let slot = r.peers[i].slot
+        if slot == UNBOUND {
+            write_turn(mut r.peers[i], mut r.poll, mut r.budget, l, b"", now)
+            continue
         }
-        let empty = r.peers[i].q.count == 0
-        if !offer(mut r.peers[i], r.source, r.frame, mut r.budget, l, now, mut work) { done = false }
-        let count = r.peers[i].q.count
-        let batch = empty && count > 1 && count <= TURN_PACKETS && r.peers[i].reason.is_empty()
-            && r.frame.bytes <= r.frame.batch.cap()
-        if batch { stage_frame(mut r.frame.batch, r.frame.packets, r.peers[i].session.rtp) }
-        let wire: [u8] = if batch { r.frame.batch.view_of() } else { b"" }
-        write_turn(mut r.peers[i], mut r.poll, mut r.budget, l, wire, now)
+        let local = path_budget(r.budget, r.paths[slot])
+        let done = write_path(mut r.peers[i], mut r.paths[slot], mut r.poll, mut local, l, now, mut work)
+        settle(mut r.budget, mut r.paths[slot], local)
+        if !done {
+            r.paths[slot].deferred = true
+            if next == n { next = i }
+        }
     }
-    r.source.await_idr = false
-    if done && r.frame.complete { clear_frame(mut r.frame, mut r.budget) }
+    r.cursor = if next == n { 0u64 } else { next }
+    for slot in 0u64..r.paths.len() {
+        r.paths[slot].source.await_idr = false
+        if !r.paths[slot].deferred && r.paths[slot].frame.complete {
+            let local = path_budget(r.budget, r.paths[slot])
+            clear_frame(mut r.paths[slot].frame, mut local)
+            settle(mut r.budget, mut r.paths[slot], local)
+        }
+        r.paths[slot].deferred = false
+    }
 }
 
 priv fn wait_ns(r: Relay, l: Limits, now: u64) -> u64 {
-    if r.frame.complete { return 0 }
+    for slot in 0u64..r.paths.len() {
+        if r.paths[slot].frame.complete { return 0 }
+    }
     let next = if r.stopping != 0 { r.stopping } else { now + SECOND }
     for i in 0u64..r.peers.len() {
         next = std.num.min(next, deadline(r.peers[i], l))
@@ -280,12 +337,16 @@ priv fn finish(move r: Relay, l: Limits) needs { std.sys.Net, std.sys.Poll, std.
     for i in 0u64..r.peers.len() { terminate(mut r.peers[i], "shutdown") }
     let now = std.sys.Clock.now()
     reap(mut r, l, now)
-    let Relay { peers, frame, budget, poll, stats, .. } = move r
+    assert r.peers.len() == 0 && r.paths.len() == 0
+    let Relay { peers, paths, budget, poll, stats, .. } = move r
     Vec.drain_with(move peers) { move p => release_peer(move p, mut poll, mut budget, l, now, mut stats) }
-    close_frame(move frame, mut budget)
+    Vec.drain_with(move paths) { move path =>
+        let PathState { frame, .. } = move path
+        close_frame(move frame, mut budget)
+    }
     if (try std.sys.Poll.close(mut poll)).is_err() { log_line(mut stats, "event=error reason=poll_close") }
     refund(mut budget, source_cost(l), true)
-    refund(mut budget, peer_cost(l) + CONTROL_RESERVE, false)
+    refund(mut budget, slot_cost(l) + CONTROL_RESERVE, false)
     log_totals(mut stats, "stopped", budget)
     assert budget.refs == 0 && budget.queued == 0 && budget.bodies == 0
     assert budget.total == 0 && budget.stream == 0

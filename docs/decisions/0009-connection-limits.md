@@ -2,6 +2,8 @@
 
 **Policy agreed on 2026-12-31 JST** · [Rationale for the initial limits](0006-mvp-scope.md#initial-limits-for-testing) · [Memory budgets](0004-buffer-management.md)
 
+[ADR 0016](0016-multiple-streams.md) splits admission into accepting a socket and binding it to a path. Each path now has its own limit within the shared process budget.
+
 ## Context
 
 Phase 3 allowed for 1 publisher, 1,000 viewers, and 23 connections in setup or transition. The implementation used 1,024 as both the default and the highest configurable limit. That prevented the relay from accepting connection 1,025 even when file descriptors (FDs) and memory were available.

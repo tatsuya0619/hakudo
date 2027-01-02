@@ -2,6 +2,8 @@
 
 **Accepted on 2026-12-30 JST** · [Concurrency](0003-concurrency-model.md)
 
+[ADR 0016](0016-multiple-streams.md) scopes shared packets and send queues to one path and tracks their total cost across the process.
+
 ## Context
 
 We want to deliver one packet to many viewers. Sharing the payload reduces copies, but the relay cannot free an old payload while the last viewer still has a pending write. If several viewers stall at different offsets, per-connection limits alone make it hard to control the total memory they retain.

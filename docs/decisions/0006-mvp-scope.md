@@ -2,6 +2,8 @@
 
 **Accepted on 2026-12-30 JST** · [Phase 2 results](../benchmarks/phase-2.md) · [Performance targets](0007-performance-targets.md)
 
+[ADR 0016](0016-multiple-streams.md) extends the single-stream MVP to multiple paths on one port. Each stream retains one video track.
+
 [ADR 0015](0015-h264-compatibility.md) revisits the RTP limit, B-frames and dynamic payload types for Phase 6. The original comparison below still uses 1,200-byte packets, payload type 96 and no B-frames.
 
 ## Context

@@ -8,7 +8,8 @@ test "RTSP SETUP preserves channels and control fields" (seed: u64, mut t: std.T
     let first = t.pick(255)
     let second = first + 1
     let record = t.pick(2) == 1
-    let track = if record { "/live/streamid=0" } else { "/live/trackID=0" }
+    let path = "/cam-${t.pick(1000)}/Feed_$seed.mp4"
+    let track = if record { "$path/streamid=0" } else { "$path/trackID=0" }
     let mode = if record { "record" } else { "play" }
     let label = if t.pick(2) == 1 { "CSeq" } else { "cSEQ" }
     let header = "SETUP rtsp://127.0.0.1:$port$track RTSP/1.0\r\n$label: $cseq\r\n"
@@ -16,7 +17,8 @@ test "RTSP SETUP preserves channels and control fields" (seed: u64, mut t: std.T
     header.push("Transport: RTP/AVP/TCP;unicast;interleaved=$first-$second;mode=\"$mode\"\r\n\r\n")
     let req = parse_request(header)
     assert req.status == 200 && req.method == "SETUP"
-    assert req.path == track && req.session == session && req.cseq == cseq
+    assert req.path == path && req.session == session && req.cseq == cseq
+    assert req.target == (if record { Target.PublisherTrack } else { Target.ViewerTrack })
     assert req.record == record && req.rtp == first.to_u8() && req.rtcp == second.to_u8()
 }
 

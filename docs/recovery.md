@@ -2,21 +2,24 @@
 
 [Publish and watch](development.md#publish-and-watch-a-stream) · [Read the logs](relay.md#read-the-logs) · [Connection limits and memory budgets](development.md#set-connection-and-memory-limits)
 
-First check whether other viewers on the same machine have also lost video. Each Hakudo process relays 1 stream on `/live`. When the publisher stops, the relay closes every viewer connection for that stream.
+First check whether the problem affects one viewer, one [path](relay.md#stream-names) or the whole server. If one publisher stops, reconnect that publisher and its viewers. Leave other paths running. Restarting Hakudo interrupts all paths.
 
 ## Where to restart
 
 | Symptom | What to check | How to recover |
 | --- | --- | --- |
+| A publisher gets 455 on `ANNOUNCE` | Is another publisher using that name? | Stop the old publisher or choose a different path. A trailing slash still selects the same stream. |
+| A client gets 503 | Check `closed` for `stream_limit` or `process_limit`. | Free capacity on that path or across the process, respectively. Allow time for old viewers to drain. Review the [budgets](relay.md#connection-lifetime-and-budgets) before restarting. |
 | The publisher gets 415 | Check the [input diagnostics](relay.md#input-diagnostics) in `closed`. | For `unsupported_audio`, remove audio with `-an`. For `unsupported_codec`, publish H.264. Retry on a new connection. |
 | The publisher disconnects while sending | Check for `rtp_too_large`, `frame_bytes` or `payload_type_mismatch`. | Check the packet limit, peak frame size and agreement between SDP and RTP. Restart the publisher and reconnect viewers. |
+| A viewer disconnects during setup or playback with `stream_pressure` | The path needs room for incoming video. Check both [budgets](relay.md#how-the-reservations-work) and old queues still draining on this path. | Free capacity and reconnect the affected viewer. If the publisher also closed with `stream_limit` or `process_limit`, restart that publisher first and reconnect its viewers. |
 | Only 1 viewer stopped | Look for `reason=queue_timeout`, `queue_packets`, `queue_bytes`, or `read_error` in `closed`. | Restore the client's ability to read and restart that viewer. Leave the publisher and other viewers running. If the connection keeps dropping, increase the retry interval and review the client's processing speed and the stream bit rate. |
 | A client cannot join | Check `refused` for `connection_limit` or `memory_limit`. | Close unused connections and retry. Check connection slots, available file descriptors (FDs), and both the stream and total budgets. Restart the server to change limits. |
-| A viewer gets 404 or 454 at startup | Did the publisher complete `RECORD`? Is the viewer reusing a previous Session? | If the stream is active, open a new TCP connection. Repeat DESCRIBE, SETUP, and PLAY in order and wait for the first complete IDR frame. If the stream has ended, restart the publisher first. |
-| All viewers stopped and the log shows `source_end` | Find the publisher's close reason for the same `gen`. Check `incomplete`, `damaged`, and `missing`. | Check whether the publisher stopped, went silent, or sent unexpected input. Fix and reconnect the publisher first, then restart all viewers. The relay does not retransmit old partial frames. |
+| A viewer gets 404 or 454 at startup | Does the path match exactly, including case? Did the publisher complete `RECORD`? Is the viewer reusing a previous Session? | If the stream is active, open a new TCP connection. Repeat DESCRIBE, SETUP, and PLAY in order and wait for the first complete IDR frame. If the stream has ended, restart the publisher first. |
+| All viewers of a path stopped and the log shows `source_end` | Find the publisher's close reason for the same `gen`. Check `incomplete`, `damaged`, and `missing`. | Check whether the publisher stopped, went silent, or sent unexpected input. Fix and reconnect the publisher first, then restart its viewers. The relay does not retransmit old partial frames. |
 | The server won't start or has exited | Check stderr, startup arguments, the listen port, and `ulimit -n`. | Follow the steps below to restore the server, publisher, and viewers in that order. |
 
-To start a fresh viewing session, use the command below. Replace `8554` with the `port` in `ready`. By default, the server does not reconnect viewers automatically. The client must restart FFplay or retry.
+To start a fresh viewing session, use the command below. Replace `8554` with the `port` in `ready` and `/live` with the affected path. By default, the server does not reconnect viewers automatically. The client must restart FFplay or retry.
 
 ```sh
 ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/live
@@ -24,7 +27,7 @@ ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/live
 
 ## Restart the server
 
-1. Stop the publisher if it is still running. Press Ctrl+C in the terminal running the test instance of Hakudo. In `stopped`, check that `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream` are all 0. Forced termination leaves no such log entry.
+1. Stop all publishers that are still running. Press Ctrl+C in the terminal running the test instance of Hakudo. In `stopped`, check that `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream` are all 0. Forced termination leaves no such log entry.
 2. Start the same executable with the original arguments. For the defaults, run `./server/hakudo` from the repository root. Wait for `ready` before publishing. To switch ports, pass `--port 0` to select a free port and update both the publishing and viewing URLs.
 3. Publish the [H.264 sample](development.md#publish-and-watch-a-stream) and bring viewers back 1 at a time. Start with a new Session and playback position. If playback fails, compare the input with the sample. It uses FFmpeg's default packet size, no audio and an IDR frame every 2 seconds.
 4. After closing every connection, check `idle`. Connection, reference, payload, and queue counts should be 0. The `bytes` and `stream` values should match `ready`. Process RSS may differ. If `log_drops` is nonzero, the log alone cannot account for all events.
@@ -34,4 +37,4 @@ ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/live
 - Use a trusted, single-user Mac or Linux machine. The listener binds to IPv4 `127.0.0.1`. Other processes on the host can publish and watch without authentication. Hakudo provides no encryption, recording, or stream handoff. Do not expose the port through forwarding.
 - The relay closes the affected connection for input outside the [size limits](relay.md#connection-lifetime-and-budgets) or [supported requests](relay.md#publishing-and-viewing). Invalid input from the publisher also affects that stream's viewers. The [TCP tests](../experiments/phase3/test_relay.py) show how this differs from a viewer error.
 - The [recovery tests](../experiments/phase5/test_lifecycle.py) cover exceeding the connection limit, losing the publisher mid-frame, and restarting on the same port after forced termination. The [results](benchmarks/phase-5.md#failure-impact-and-recovery) also cover the effect on video relayed by a separate process. We cannot guarantee continuity during host-wide resource exhaustion or machine shutdown.
-- In [log output](../server/events.blood), `token` is a connection number. Check that stdout and stderr omit the test Session value, SDP title, User-Agent, and markers in RTP payloads. Logs still contain client ports, timing statistics, byte counts, and close reasons. Share only the relevant records. Review client logs separately for URLs or stream content. See [OWASP's guidance on data to exclude from logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+- In [log output](../server/events.blood), `token` is a connection number. Check that stdout and stderr omit the stream name, test Session value, SDP title, User-Agent, and markers in RTP payloads. Logs still contain client ports, timing statistics, byte counts, and close reasons. Share only the relevant records. Review client logs separately for URLs or stream content. See [OWASP's guidance on data to exclude from logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).

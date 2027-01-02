@@ -45,10 +45,54 @@ test "a reservation blocks a second source and becomes visible only on RECORD" {
     }
 }
 
+test "publisher and viewer control targets stay on the announced path" {
+    provide { std.sys.Random.Fixed } {
+        let reason = ""
+        let path = Publication {}
+        let source = Session { until: 1 }
+        let reader = Session { until: 1 }
+        let body = publisher_sdp_fixture()
+        let open = parse_request("ANNOUNCE /floor/Cam/ RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: ${body.len()}\r\n\r\n")
+        assert transition(mut source, mut path, 11, open, body, mut reason) == 200
+        assert path.name == "/floor/Cam" && source.generation == 11
+        let transport = "Transport: RTP/AVP/TCP;unicast;interleaved=0-1"
+        let wrong = parse_request("SETUP /floor/Cam/trackID=0 RTSP/1.0\r\nCSeq: 2\r\n$transport;mode=record\r\n\r\n")
+        assert transition(mut source, mut path, 11, wrong, "", mut reason) == 404
+        assert source.stage is .Announced && source.id.is_empty()
+        let setup = parse_request("SETUP /floor/Cam/streamid=0 RTSP/1.0\r\nCSeq: 3\r\n$transport;mode=record\r\n\r\n")
+        assert transition(mut source, mut path, 11, setup, "", mut reason) == 200
+        let other = parse_request("RECORD /floor/cam RTSP/1.0\r\nCSeq: 4\r\nSession: ${source.id}\r\n\r\n")
+        assert transition(mut source, mut path, 11, other, "", mut reason) == 404
+        assert !path.live
+        let record = parse_request("RECORD /floor/Cam RTSP/1.0\r\nCSeq: 5\r\nSession: ${source.id}\r\n\r\n")
+        assert transition(mut source, mut path, 11, record, "", mut reason) == 200
+
+        let describe = parse_request("DESCRIBE /floor/Cam RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        assert transition(mut reader, mut path, 12, describe, "", mut reason) == 200
+        let reply = response(describe, 200, reader, path, Limits { port: 9999 })
+        assert reply.contains("Content-Base: rtsp://127.0.0.1:9999/floor/Cam/\r\n")
+        for target in ["/floor/B/trackID=0", "/floor/Cam/streamid=0", "/floor/Cam"] {
+            let view = Session { until: 1, stage: .Described, generation: 11 }
+            let request = parse_request("SETUP $target RTSP/1.0\r\nCSeq: 1\r\n$transport\r\n\r\n")
+            assert transition(mut view, mut path, 13, request, "", mut reason) == 404
+            assert view.stage is .Described && view.id.is_empty()
+        }
+        let options = parse_request("OPTIONS * RTSP/1.0\r\nCSeq: 2\r\n\r\n")
+        assert transition(mut reader, mut path, 12, options, "", mut reason) == 200
+        let switch_path = parse_request("DESCRIBE /live RTSP/1.0\r\nCSeq: 3\r\n\r\n")
+        assert transition(mut reader, mut path, 12, switch_path, "", mut reason) == 404
+        assert reader.generation == 11 && reader.stage is .Described
+        path.owner = 14
+        let again = parse_request("DESCRIBE /floor/Cam RTSP/1.0\r\nCSeq: 4\r\n\r\n")
+        assert transition(mut reader, mut path, 12, again, "", mut reason) == 454
+        assert reader.generation == 11
+    }
+}
+
 test "a PLAY is bound to the session and to the publication in DESCRIBE" {
     provide { std.sys.Random.Fixed } {
         let reason = ""
-        let path = Publication { owner: 4, live: true }
+        let path = Publication { name: "/live", owner: 4, live: true }
         let reader = Session { until: 1 }
         let play = parse_request("PLAY /live RTSP/1.0\r\nCSeq: 1\r\n\r\n")
         assert transition(mut reader, mut path, 17, play, "", mut reason) == 455
@@ -57,6 +101,12 @@ test "a PLAY is bound to the session and to the publication in DESCRIBE" {
         reader.generation = 4
         let other = parse_request("PLAY /live RTSP/1.0\r\nCSeq: 2\r\nSession: other\r\n\r\n")
         assert transition(mut reader, mut path, 17, other, "", mut reason) == 454
+        for method in ["OPTIONS", "PLAY", "GET_PARAMETER", "TEARDOWN"] {
+            let s = Session { stage: .PlaySetup, generation: 4, id: "own", until: 1 }
+            let request = parse_request("$method /other RTSP/1.0\r\nCSeq: 1\r\nSession: own\r\n\r\n")
+            assert transition(mut s, mut path, 17, request, "", mut reason) == 404
+            assert s.stage is .PlaySetup && s.generation == 4 && path.live
+        }
         path.owner = 5
         let old = parse_request("PLAY /live RTSP/1.0\r\nCSeq: 3\r\nSession: own\r\n\r\n")
         assert transition(mut reader, mut path, 17, old, "", mut reason) == 454
@@ -71,7 +121,7 @@ priv fn expect_rejection(body: str, content_type: str, expected: str) {
         let req = announce_request(body, content_type)
         let status = transition(mut source, mut path, 11, req, body, mut reason)
         assert status == 415 && reason == expected
-        assert source.stage is .Idle && path.owner == 0 && path.video.is_none()
+        assert source.stage is .Idle && path.owner == 0 && path.video.is_none() && path.name.is_empty()
         let reply = response(req, status, source, path, Limits {})
         assert reply == "RTSP/1.0 415 Unsupported Media Type\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n"
         let next = Session { until: 1 }
@@ -104,7 +154,6 @@ test "an ANNOUNCE rejection drains the 415 unless its queue limit takes preceden
         for limit in [1u64, 1024] {
             let l = Limits { queue_bytes: limit }
             let b = Budget {}
-            let src = Source {}
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             let p = Peer {
                 fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
@@ -113,8 +162,14 @@ test "an ANNOUNCE rejection drains the 415 unless its queue limit takes preceden
             let body = publisher_sdp_fixture().replace("H264", "H265")
             let req = announce_request(body, "application/sdp")
             p.rx.bytes.push_str(body)
-            handle_request(mut p, mut src, mut b, l, req, body.len(), 1)
-            assert p.status == 415 && src.path.owner == 0 && p.session.stage is .Idle
+            let paths: Vec<PathState> = []
+            handle_request(mut p, mut paths, mut b, l, req, body.len(), 1)
+            assert p.status == 415 && paths.len() == 0 && p.session.stage is .Idle
+            Vec.drain_with(move paths) { move path =>
+                let PathState { frame, .. } = move path
+                close_frame(move frame, mut b)
+                assert false
+            }
             if limit == 1 {
                 assert p.reason == "queue_bytes" && !p.drain && p.q.count == 0
             } else {

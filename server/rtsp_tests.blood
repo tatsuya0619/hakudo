@@ -14,6 +14,25 @@ test "RTSP methods, paths and CSeq use the publisher and viewer wire forms" {
     assert announce.method == "ANNOUNCE" && announce.session.is_empty()
 }
 
+test "RTSP distinguishes path names from track suffixes and normalizes a single trailing slash" {
+    for path in ["/other", "/Cam_2-3.mp4", "/a/b/.c/d./z", "/streamid", "/trackID"] {
+        let req = parse_request("DESCRIBE rtsp://127.0.0.1:1$path/ RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        assert req.status == 200 && req.path == path
+    }
+    for n in [127u64, 128, 129] {
+        let tail = "x".repeat(n - 2)
+        let name = "/a/$tail"
+        let req = parse_request("DESCRIBE $name/ RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+        let setup = parse_request("SETUP $name/trackID=0 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n")
+        if n <= 128 {
+            assert req.status == 200 && req.path == name
+            assert setup.status == 200 && setup.path == name
+        } else {
+            assert req.status == 404 && setup.status == 404
+        }
+    }
+}
+
 test "RTSP reports unsupported methods, versions, targets and media types with CSeq" {
     let method = parse_request("PAUSE /live RTSP/1.0\r\nCSeq: 13\r\n\r\n")
     assert method.status == 501 && method.cseq == "13"
@@ -22,7 +41,27 @@ test "RTSP reports unsupported methods, versions, targets and media types with C
     let typ = parse_request("ANNOUNCE /live RTSP/1.0\r\nCSeq: 15\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\n")
     assert typ.status == 415 && typ.cseq == "15"
     for target in [
-        "/other",
+        "/",
+        "cam",
+        "//live",
+        "/live//",
+        "/live//view",
+        "/.",
+        "/..",
+        "/./live",
+        "/live/.",
+        "/live/..",
+        "/live\tcam",
+        "/live#cam",
+        "/live%2Fcam",
+        "/live\\cam",
+        "/live/trackID=0",
+        "/live/streamid=0",
+        "/live/streamid=1",
+        "/live/trackID=0/",
+        "/live/streamid=0/trackID=0",
+        "rtsp://127.0.0.1",
+        "rtsp://user@127.0.0.1/live",
         "*",
         "/live?key=1",
         "/live/../live",
@@ -103,12 +142,12 @@ test "RTSP enforces 16 KiB including CRLF and 64 KiB before reading the SDP body
 test "SETUP negotiates each connection's channel pair and quoted RECORD or PLAY" {
     for mode in ["record", "\"RECORD\""] {
         let req = parse_request("SETUP rtsp://127.0.0.1:8554/live/streamid=0 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1;mode=$mode\r\n\r\n")
-        assert req.status == 200 && req.path == "/live/streamid=0"
+        assert req.status == 200 && req.path == "/live" && req.target is .PublisherTrack
         assert req.record && req.rtp == 0 && req.rtcp == 1
     }
     for suffix in ["", ";mode=play", ";mode=\"PLAY\""] {
         let req = parse_request("SETUP /live/trackID=0 RTSP/1.0\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP; interleaved=254-255; unicast$suffix\r\n\r\n")
-        assert req.status == 200 && req.path == "/live/trackID=0"
+        assert req.status == 200 && req.path == "/live" && req.target is .ViewerTrack
         assert !req.record && req.rtp == 254 && req.rtcp == 255
     }
 }

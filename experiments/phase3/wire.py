@@ -28,8 +28,8 @@ def bye(ssrc=SSRC):
 
 
 class Client:
-    def __init__(self, port, channel=0, *, rcvbuf=None):
-        self.url = f"rtsp://127.0.0.1:{port}/live"
+    def __init__(self, port, channel=0, *, rcvbuf=None, path="/live"):
+        self.url = f"rtsp://127.0.0.1:{port}{path}"
         self.socket = socket.socket()
         self.socket.settimeout(3)
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

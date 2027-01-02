@@ -22,30 +22,44 @@ def last_frame(directory):
 
 
 @contextmanager
+def publish(url, directory, *, ffmpeg_defaults):
+    progress = directory / "progress.log"
+    cmd = interop.playback_command(realtime=True, ffmpeg_defaults=ffmpeg_defaults)
+    with progress.open("wb") as output, (directory / "ffmpeg.log").open("wb") as err:
+        publisher = subprocess.Popen([*cmd, url], stdin=subprocess.DEVNULL, stdout=output, stderr=err)
+        try:
+            until = time.monotonic() + 10
+            while time.monotonic() < until and publisher.poll() is None:
+                if last_frame(directory) >= 20:
+                    break
+                time.sleep(0.005)
+            else:
+                raise RuntimeError(f"publisher did not reach frame 20 in {directory}")
+            yield publisher
+        finally:
+            interop.terminate(publisher)
+
+
+def completed_sources(directory, count):
+    sources = entries(directory, "source_end")
+    if len(sources) != count:
+        raise RuntimeError(f"expected {count} source(s), see {directory}")
+    for source in sources:
+        if source["frames"] != "240" or source["idr"] != "4":
+            raise RuntimeError(f"incomplete source, see {directory}")
+        if any(int(source[k]) for k in ("missing", "duplicate", "late", "damaged", "incomplete")):
+            raise RuntimeError(f"invalid source, see {directory}")
+    return sources
+
+
+@contextmanager
 def stream(binary, directory, *, ffmpeg_defaults=False):
     with relay(binary, directory) as (port, _):
         url = f"rtsp://127.0.0.1:{port}/live"
-        progress = directory / "progress.log"
-        cmd = interop.playback_command(realtime=True, ffmpeg_defaults=ffmpeg_defaults)
-        with progress.open("wb") as output, (directory / "ffmpeg.log").open("wb") as err:
-            publisher = subprocess.Popen([*cmd, url], stdin=subprocess.DEVNULL, stdout=output, stderr=err)
-            try:
-                until = time.monotonic() + 10
-                while time.monotonic() < until and publisher.poll() is None:
-                    if last_frame(directory) >= 20:
-                        break
-                    time.sleep(0.005)
-                else:
-                    raise RuntimeError(f"publisher did not reach frame 20 in {directory}")
-                yield port, url, publisher
-            finally:
-                interop.terminate(publisher)
+        with publish(url, directory, ffmpeg_defaults=ffmpeg_defaults) as publisher:
+            yield port, url, publisher
         wait_for(directory, "idle")
-    source = entries(directory, "source_end")
-    if len(source) != 1 or source[0]["frames"] != "240" or source[0]["idr"] != "4":
-        raise RuntimeError(f"expected one complete source, see {directory}")
-    if any(int(source[0][k]) for k in ("missing", "duplicate", "late", "damaged", "incomplete")):
-        raise RuntimeError(f"invalid source, see {directory}")
+    completed_sources(directory, 1)
 
 
 def trial(binary, directory, expected, *, ffmpeg_defaults=False):

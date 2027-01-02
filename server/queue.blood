@@ -2,6 +2,7 @@ namespace hakudo
 
 priv const TURN_BYTES: u64 = 65536
 priv const TURN_PACKETS: u64 = 64
+priv const CONTROL_BYTES: u64 = 1024
 
 @derive(Copy)
 priv enum Kind { Response, Rtp, Rtcp }
@@ -52,6 +53,7 @@ priv linear struct Pending {
     packet: Packet,
     since: u64,
     channel: u8,
+    control_credit: u16 = 0,
 }
 
 priv linear struct Queue {
@@ -72,6 +74,7 @@ priv linear struct Queue {
     credit_until: u64 = 0,
     skipped: u64 = 0,
     resumes: u64 = 0,
+    control_room: u16 = 0,
     in_frame: bool = false,
     resume_at: u64 = 0,
     probe_at: u64 = 0,
@@ -113,13 +116,29 @@ priv fn release_entry(mut b: Budget, move item: Pending) {
     release_packet(mut b, move packet)
 }
 
+priv fn enqueue_control(mut q: Queue, mut b: Budget, l: Limits, data: [u8], kind: Kind,
+    channel: u8, now: u64) -> bool {
+    let credit = std.num.min(packet_cost(data.len), q.control_room.to_u64())
+    refund(mut b, credit, false)
+    let .Some(packet) = make_packet(mut b, l, data, kind, 0, 0, 0) else {
+        b.total += credit
+        return false
+    }
+    q.control_room -= credit.to_u16()
+    push_entry(mut q, mut b, Pending { packet: move packet, since: now, channel, control_credit: credit.to_u16() })
+    true
+}
+
 priv fn enqueue(mut q: Queue, mut b: Budget, move packet: Packet, channel: u8, now: u64) {
+    push_entry(mut q, mut b, Pending { packet: move packet, since: now, channel })
+}
+
+priv fn push_entry(mut q: Queue, mut b: Budget, move item: Pending) {
     let index = (q.head + q.count) % q.slots.len()
     q.count += 1
-    q.bytes += packet.wire
+    q.bytes += item.packet.wire
     q.peak_count = std.num.max(q.peak_count, q.count)
     q.peak_bytes = std.num.max(q.peak_bytes, q.bytes)
-    let item = Pending { packet: move packet, since: now, channel }
     let old = std.mem.replace(mut q.slots[index], .Some(move item))
     if move old is .Some(p) { release_entry(mut b, move p); assert false }
     b.queued += 1
@@ -134,11 +153,15 @@ priv fn pop_queue(mut q: Queue, mut b: Budget, now: u64) {
     q.bytes -= p.packet.wire
     q.offset = 0
     b.queued -= 1
+    let credit = p.control_credit
     release_entry(mut b, move p)
+    q.control_room += credit
+    b.total += credit.to_u64()
 }
 
 priv fn close_queue(move q: Queue, mut b: Budget, now: u64) {
     while q.count > 0 { pop_queue(mut q, mut b, now) }
+    refund(mut b, q.control_room.to_u64(), false)
     let Queue { slots, .. } = move q
     Vec.drain_with(move slots) { move opt =>
         if move opt is .Some(p) { release_entry(mut b, move p); assert false }

@@ -1,0 +1,90 @@
+namespace hakudo
+
+priv const UNBOUND: u64 = std.u64.MAX
+
+priv linear struct PathState {
+    source: Source,
+    frame: Frame,
+    members: u64 = 0,
+    charged: u64,
+    prepaid: u64,
+    deferred: bool = false,
+}
+
+priv fn source_cost(l: Limits) -> u64 {
+    let description = 4 * (l.sdp_bytes + 256)
+    let publisher_input = input_limit(l) + l.sdp_bytes
+    frame_cost(l) + description + publisher_input + 2 * NAME_BYTES
+}
+
+priv fn frame_reserve(l: Limits) -> u64 {
+    let base = source_cost(l) + queue_cost(l)
+    if base >= l.stream_bytes { return 0 }
+    let largest = l.frame_bytes + l.frame_bytes / 17 * (packet_cost(0) - 4)
+    std.num.min(l.stream_bytes - base, largest)
+}
+
+priv fn path_budget(b: Budget, path: PathState) -> Budget {
+    Budget { stream: path.charged, prepaid: path.prepaid, ..b }
+}
+
+priv fn settle(mut b: Budget, mut path: PathState, local: Budget) {
+    path.charged = local.stream
+    b = Budget { stream: b.stream, prepaid: 0, ..local }
+}
+
+priv fn find_path(paths: Vec<PathState>, name: str) -> u64 {
+    for i in 0u64..paths.len() {
+        if paths[i].source.path.name == name { return i }
+    }
+    UNBOUND
+}
+
+priv fn attach(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
+    index: u64, move publication: Publication) -> str {
+    let slot = index
+    let queue = queue_cost(l)
+    let minimum = packet_cost(14)
+    if slot == UNBOUND {
+        let base = source_cost(l)
+        if queue + minimum > l.stream_bytes - base { return "stream_limit" }
+        let covered = frame_reserve(l)
+        let charge = if paths.len() == 0 { covered } else { base + covered }
+        if !reserve(mut b, l, charge, false) { return "process_limit" }
+        slot = paths.len()
+        assert slot < l.path_slots
+        paths.push(PathState {
+            source: Source { path: move publication }, frame: new_frame(l), charged: base, prepaid: base + covered,
+        })
+    } else {
+        let room = std.num.max(minimum, paths[slot].source.peak_cost)
+        if queue + room > l.stream_bytes - paths[slot].charged { return "stream_limit" }
+        if publication.owner != 0 { paths[slot].source.path = move publication }
+    }
+    p.slot = slot
+    paths[slot].members += 1
+    paths[slot].charged += queue
+    paths[slot].prepaid += queue
+    b.peak_stream = std.num.max(b.peak_stream, paths[slot].charged)
+    ""
+}
+
+priv fn open_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
+    req: Request, size: u64, mut reason: str) -> u64 needs { std.sys.Random } {
+    let body = p.rx.bytes.view_of()[p.rx.header..size]
+    let candidate = Publication {}
+    let slot = if req.method == "ANNOUNCE" || req.method == "DESCRIBE" {
+        find_path(paths, req.path)
+    } else { UNBOUND }
+    let status = if slot != UNBOUND && paths[slot].source.path.owner != 0 {
+        transition(mut p.session, mut paths[slot].source.path, p.token, req, body, mut reason)
+    } else {
+        transition(mut p.session, mut candidate, p.token, req, body, mut reason)
+    }
+    if status != 200 || p.session.generation == 0 { return status }
+    let error = attach(mut p, mut paths, mut b, l, slot, move candidate)
+    if error.is_empty() { return 200 }
+    reason = move error
+    p.session = Session { until: p.session.until }
+    503
+}
