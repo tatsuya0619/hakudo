@@ -18,7 +18,7 @@
           version = blood.packages.x86_64-linux.default.version;
           archive = pkgs.fetchurl {
             url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-arm64.tar.gz";
-            sha256 = "5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870";
+            sha256 = "db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387";
           };
         in
         pkgs.runCommand "blood-${version}" { dontFixup = true; } ''

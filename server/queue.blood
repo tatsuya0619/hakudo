@@ -20,7 +20,7 @@ priv fn make_packet(mut b: Budget, l: Limits, data: [u8], kind: Kind,
     ssrc: u32, pts: u32, octets: u16) -> Option<Packet> {
     let cost = packet_cost(data.len)
     if !reserve(mut b, l, cost, kind is .Rtp) { return .None }
-    let copy = std.bytes.Bytes.with_capacity(data.len)
+    let copy = budgeted_buffer(data.len)
     if copy.cap() != data.len {
         refund(mut b, cost, kind is .Rtp)
         return .None

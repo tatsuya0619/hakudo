@@ -24,7 +24,7 @@ priv fn input_cost(l: Limits) -> u64 {
 }
 
 priv fn new_input(l: Limits) -> Input {
-    let bytes = std.bytes.Bytes.with_capacity(input_cost(l))
+    let bytes = budgeted_buffer(input_cost(l))
     assert bytes.cap() == input_cost(l)
     Input { bytes }
 }
@@ -34,7 +34,7 @@ priv fn more_space(mut rx: Input, mut b: Budget, l: Limits) -> bool {
     if rx.expected <= cap && rx.bytes.len() < cap { return true }
     let size = std.num.max(input_limit(l), rx.expected)
     if size <= cap || !reserve(mut b, l, size, false) { return false }
-    let copy = std.bytes.Bytes.with_capacity(size)
+    let copy = budgeted_buffer(size)
     if copy.cap() != size { refund(mut b, size, false); return false }
     copy.push_bytes(rx.bytes.view_of())
     rx.bytes = move copy

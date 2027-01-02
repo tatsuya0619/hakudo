@@ -52,8 +52,13 @@ def measure(exe, mode):
 def main():
     version = run("blood", "--version", capture=True).strip()
     print(version, flush=True)
-    if not version.startswith("blood 0.0.26 "):
-        raise RuntimeError("Blood 0.0.26 is required")
+    manifest = (HERE / "package.blood").read_text()
+    fields = re.findall(r"(?m)^[ \t]*toolchain\b(.*)$", manifest)
+    pin = re.fullmatch(r'\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*', fields[0]) if len(fields) == 1 else None
+    if not pin:
+        raise RuntimeError("Expected one toolchain version in package.blood")
+    if not version.startswith(f"blood {pin[1]} "):
+        raise RuntimeError(f"Blood {pin[1]} is required")
     for command in (["check"], ["lint"], ["test", "--engine", "native", "--timeout", "10"]):
         run("blood", "--frozen", *command, timeout=120)
     with tempfile.TemporaryDirectory() as tmp:
