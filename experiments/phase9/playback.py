@@ -28,16 +28,25 @@ def client_args(keys, role):
     ]
 
 
-def encoder(duration, rate, *, mono=False, reverse=False, realtime=False):
+def encoder(duration, rate, *, mono=False, reverse=False, realtime=False, codec="h264", low_delay=False):
     # avsynctest has an audio pad followed by a video pad. Map them explicitly.
     source = f"avsynctest=s=640x360:fr={FPS}:sr={rate}:p=1:d={duration}[out1][out0]"
     first, second = ("0:a", "0:v") if reverse else ("0:v", "0:a")
+    if codec == "h265":
+        video_encoder = "libx265"
+        bframes = 0 if low_delay else 3
+        options = ["-x265-params", f"open-gop=1:scenecut=0:bframes={bframes}:b-adapt=0:pools=none:frame-threads=1"]
+    else:
+        video_encoder = "libx264"
+        options = ["-sc_threshold", "0"]
+    if low_delay:
+        options.extend(["-tune", "zerolatency"])
     return [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats",
         *(["-stats_period", "0.25", "-progress", "pipe:1", "-re"] if realtime else []),
         "-f", "lavfi", "-i", source,
-        "-map", first, "-map", second, "-pix_fmt", "yuv420p", "-c:v", "libx264",
-        "-threads:v", "1", "-preset", "veryfast", "-g", str(FPS * JOIN), "-sc_threshold", "0",
+        "-map", first, "-map", second, "-pix_fmt", "yuv420p", "-c:v", video_encoder,
+        "-threads:v", "1", "-preset", "veryfast", "-g", str(FPS * JOIN), *options,
         "-c:a", "aac", "-ac", "1" if mono else "2", "-ar", str(rate),
     ]
 

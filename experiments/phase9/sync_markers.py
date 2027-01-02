@@ -34,7 +34,6 @@ def frames(path, period, *, zero_at_join=False):
                 if int(number.removeprefix("frame:")) != n:
                     raise ValueError(f"unexpected {path.name} frame number at {n}")
                 raw = timestamp.removeprefix("pts_time:")
-                # At the join FFmpeg can report zero for the IDR that FFplay marks NOPTS.
                 boundary = raw == "NOPTS" or (zero_at_join and raw == "0")
                 current = None if n == 0 and boundary else float(raw)
                 if current is not None and not math.isfinite(current):
@@ -95,7 +94,7 @@ def summarize_offsets(offsets, *, save=None):
     }
 
 
-def analyze(directory, duration, rate, mono, *, viewer="ffplay"):
+def analyze(directory, duration, rate, mono, *, viewer="ffplay", codec="h264"):
     video, audio = 0, 0
     flashes, beeps = [], []
     for n, pts, tags in frames(directory / "video.log", 1 / FPS, zero_at_join=viewer == "ffmpeg"):
@@ -119,7 +118,8 @@ def analyze(directory, duration, rate, mono, *, viewer="ffplay"):
 
     layout = "mono" if mono else "stereo"
     log = (directory / f"{viewer}.log").read_text(errors="replace")
-    if "Video: h264" not in log or f"Audio: aac (LC), {rate} Hz, {layout}" not in log:
+    video_codec = "hevc" if codec == "h265" else "h264"
+    if f"Video: {video_codec}" not in log or f"Audio: aac (LC), {rate} Hz, {layout}" not in log:
         raise ValueError(f"unexpected {viewer} streams")
     clocks = sorted(abs(float(v)) for v in re.findall(r"A-V:\s*([-+]?\d+\.\d+)", log))
     return {
