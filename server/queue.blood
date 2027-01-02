@@ -56,6 +56,22 @@ priv linear struct Pending {
     control_credit: u16 = 0,
 }
 
+priv struct Sent {
+    packets: u64 = 0,
+    octets: u64 = 0,
+    first_pts: u32 = 0,
+    first_rtp_at: u64 = 0,
+}
+
+priv fn sent_packet(mut sent: Sent, packet: Packet, now: u64) {
+    if sent.packets == 0 {
+        sent.first_pts = packet.pts
+        sent.first_rtp_at = now
+    }
+    sent.packets += 1
+    sent.octets += packet.octets.to_u64()
+}
+
 priv linear struct Queue {
     slots: Vec<Option<Pending>>,
     head: u64 = 0,
@@ -66,11 +82,8 @@ priv linear struct Queue {
     peak_bytes: u64 = 0,
     peak_age: u64 = 0,
     sent: u64 = 0,
-    rtp: u64 = 0,
+    video: Sent = Sent {},
     rtcp: u64 = 0,
-    octets: u64 = 0,
-    first_pts: u32 = 0,
-    first_rtp_at: u64 = 0,
     credit_until: u64 = 0,
     skipped: u64 = 0,
     resumes: u64 = 0,
@@ -181,12 +194,7 @@ priv fn advance(mut q: Queue, mut b: Budget, bytes: u64, now: u64) {
                 q.resumes += 1
                 q.resume_at = 0
             }
-            if q.rtp == 0 {
-                q.first_pts = p.packet.pts
-                q.first_rtp_at = now
-            }
-            q.rtp += 1
-            q.octets += p.packet.octets.to_u64()
+            sent_packet(mut q.video, p.packet, now)
         }
         if p.packet.kind is .Rtcp { q.rtcp += 1 }
         pop_queue(mut q, mut b, now)

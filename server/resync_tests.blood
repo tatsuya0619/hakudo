@@ -24,7 +24,7 @@ test "resync removes whole frames across wrap and preserves control order and ot
     assert q.count == 4 && b.refs == 5
     skip_frames(mut s, mut q, mut b, 13, 0)
     assert s.recovering && s.stage is .Waiting
-    assert q.count == 2 && q.skipped == 2 && q.rtp == 1
+    assert q.count == 2 && q.skipped == 2 && q.video.packets == 1
     assert q.bytes == 13 && oldest(q) == 4 && b.refs == 3 && b.queued == 3
     advance(mut q, mut b, 5, 13)
     assert q.rtcp == 0 && oldest(q) == 6
@@ -32,7 +32,7 @@ test "resync removes whole frames across wrap and preserves control order and ot
     assert q.rtcp == 1 && q.count == 0 && q.sent == 31
     assert b.refs == 1 && b.bodies == 1 && b.stream == packet_cost(14)
     advance(mut other, mut b, 18, 13)
-    assert other.rtp == 1
+    assert other.video.packets == 1
     close_queue(move q, mut b, 13)
     close_queue(move other, mut b, 13)
     assert b.total == 0 && b.refs == 0 && b.queued == 0
@@ -57,7 +57,7 @@ test "a started frame survives resync even at the boundary between two RTP block
         skip_frames(mut s, mut q, mut b, 4, 0)
         assert q.skipped == 1 && oldest(q) == 1 && q.sent == n && q.bytes - q.offset == 39 - n
         advance(mut q, mut b, 39 - n, 5)
-        assert q.rtp == 2 && q.octets == 7 && q.count == 0 && !q.in_frame
+        assert q.video.packets == 2 && q.video.octets == 7 && q.count == 0 && !q.in_frame
         close_queue(move q, mut b, 5)
         assert b.refs == 0 && b.total == 0
     }
@@ -85,7 +85,7 @@ test "the next complete IDR counts as a resume only after its final byte is writ
     advance(mut q, mut b, 17, 6)
     assert q.resumes == 0
     advance(mut q, mut b, 1, 7)
-    assert q.resumes == 1 && q.rtp == 1 && s.wait_at == 0 && !s.recovering
+    assert q.resumes == 1 && q.video.packets == 1 && s.wait_at == 0 && !s.recovering
     close_frame(move f, mut b)
     close_queue(move q, mut b, 7)
     assert b.total == 0 && b.queued == 0 && b.refs == 0
@@ -217,7 +217,7 @@ test "give a writable partial frame just one turn before offering the next IDR" 
             assert p.session.frame == 3 && p.q.count == 1 && !p.retry_idr
             if ready {
                 advance(mut p.q, mut b, 18, 7)
-                assert p.q.rtp == 2 && p.q.resumes == 1 && p.q.skipped == 1
+                assert p.q.video.packets == 2 && p.q.resumes == 1 && p.q.skipped == 1
             } else {
                 assert p.q.offset == 3 && p.q.resumes == 0 && p.q.skipped == 2
             }

@@ -33,7 +33,7 @@ priv fn log_close(mut stats: Stats, p: Peer, now: u64) needs { std.os.Libc } {
     let age = if p.q.count == 0 { 0u64 } else { now - oldest(p.q) }
     let msg = "event=closed token=${p.token} port=${p.port} gen=${p.session.generation} state=${p.session.stage}"
     msg.push(" reason=${p.reason} status=${p.status} rx=${p.received} tx=${p.q.sent}")
-    msg.push(" rtp=${p.q.rtp} rtcp_in=${p.reports} rtcp_out=${p.q.rtcp} pending=${p.q.count}")
+    msg.push(" rtp=${p.q.video.packets} rtcp_in=${p.reports} rtcp_out=${p.q.rtcp} pending=${p.q.count}")
     msg.push(" skipped=${p.q.skipped} resumes=${p.q.resumes}")
     msg.push(" peak_n=${p.q.peak_count} peak_bytes=${p.q.peak_bytes} peak_ns=${std.num.max(p.q.peak_age, age)}")
     log_line(mut stats, msg)

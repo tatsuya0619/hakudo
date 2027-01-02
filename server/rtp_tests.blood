@@ -1,5 +1,17 @@
 namespace hakudo
 
+test "RTP clocks retain fractional seconds and wrap at each track's rate" {
+    for rate in [44_100u64, 48_000, VIDEO_RATE] {
+        assert rtp_ticks(SECOND - 1, rate) == rate - 1
+        assert rtp_ticks(3 * SECOND + 500 * MS, rate) == 7 * rate / 2
+        assert rtp_ticks(std.u64.MAX, rate) > rtp_ticks(std.u64.MAX - SECOND, rate)
+        let state = rtp_state()
+        rtp_arrival(mut state, 0xffffff00, 42 * MS, rate)
+        rtp_arrival(mut state, (rate - 256).to_u32(), SECOND + 42 * MS, rate)
+        assert state.jitter16 == 0
+    }
+}
+
 priv fn sample_rtp(seq: u16, timestamp: u32, marker: bool, payload: [u8]) -> std.bytes.Bytes {
     let packet = std.bytes.Bytes.with_capacity(payload.len + 12)
     packet.push_byte(128)
