@@ -1,5 +1,6 @@
 """Exercise the pull client with a loopback RTSP source and real viewers."""
 
+import select
 import socket
 import struct
 import subprocess
@@ -108,7 +109,7 @@ class PullTests(unittest.TestCase):
         self.assertNotIn("private", (self.root / "server.log").read_text())
 
     def test_keepalive_does_not_replace_rtp_or_extend_media_timeout(self):
-        self.start("--publisher-ms", 1250)
+        self.start("--publisher-ms", 1800)
         self.play(timeout=1)
         for n in (4, 5):
             self.request(n, "OPTIONS", self.base)
@@ -119,11 +120,15 @@ class PullTests(unittest.TestCase):
         self.start("--request-ms", 400)
         self.play(timeout=1)
         self.request(4, "OPTIONS", self.base)
-        self.camera.sendall(block(6, rtp(4)))
+        for seq in range(1, 31):
+            self.camera.sendall(block(6, rtp(seq)))
+            if select.select([self.camera], [], [], 0.05)[0]:
+                break
+        else:
+            self.fail("incoming video kept an unanswered OPTIONS request alive")
         self.retry("keepalive_timeout")
 
-    def test_upstream_can_change_channel_numbers_for_both_tracks(self):
-        self.start()
+    def play_av(self):
         self.accept()
         self.describe(VIDEO + AAC)
         self.camera.sendall(reply(2, SESSION + TCP + "3-4\r\n"))
@@ -134,6 +139,10 @@ class PullTests(unittest.TestCase):
         self.request(4, "PLAY", self.base)
         self.camera.sendall(reply(4, SESSION))
         wait_for(self.root, "pull_live")
+
+    def test_upstream_can_change_channel_numbers_for_both_tracks(self):
+        self.start()
+        self.play_av()
         with closing(Client(self.port)) as viewer, closing(Client(self.port, channel=6)) as audio:
             viewer.play()
             audio.call("DESCRIBE")
@@ -145,6 +154,35 @@ class PullTests(unittest.TestCase):
             self.camera.sendall(block(3, rtp(1)) + block(10, sample))
             viewer.expect(rtp(1))
             audio.expect(sample)
+
+    def test_later_audio_clock_correction_reaches_a_paired_viewer(self):
+        def report(channel, ssrc, seconds, tick):
+            return block(channel, struct.pack("!BBHIQIII", 128, 200, 6, ssrc, seconds << 32, tick, 1, 2))
+
+        def audio_offset(viewer):
+            viewer.channel = 0
+            video = viewer.read_block(report=True)
+            viewer.channel = 2
+            audio = viewer.read_block(report=True)
+            self.assertEqual((video[1], audio[1]), (200, 200))
+            self.assertEqual(video[8:16], audio[8:16])
+            return int.from_bytes(audio[16:20], "big") - int.from_bytes(video[16:20], "big") * 48000 / 90000
+
+        self.start("--rtcp-ms", 200)
+        self.play_av()
+        with closing(Client(self.port)) as viewer:
+            viewer.call("DESCRIBE")
+            viewer.setup(False)
+            viewer.call("SETUP", track="/trackID=1", fields=TCP + "2-3\r\n")
+            viewer.call("PLAY")
+            self.camera.sendall(report(4, SSRC, 100, 0) + report(11, SSRC + 1, 100, 0))
+            self.assertAlmostEqual(audio_offset(viewer), 0, delta=1)
+            sample = rtp(1, b"\x00\x10\x00\x18abc", payload_type=97, ssrc=SSRC + 1, timestamp=1024)
+            self.camera.sendall(report(11, SSRC + 1, 110, 480434) + block(3, rtp(1)) + block(10, sample))
+            for channel in (0, 2):
+                viewer.channel = channel
+                viewer.read_block()
+            self.assertAlmostEqual(audio_offset(viewer), 434, delta=1)
 
     def test_setup_validates_session_and_remapped_pairs_before_play(self):
         self.start()
@@ -222,6 +260,32 @@ class PullTests(unittest.TestCase):
         self.retry("pull_sequence")
         self.assertEqual(entries(self.root, "pull_live"), [])
 
+    def test_no_viewer_before_play_and_no_delta_before_the_first_keyframe(self):
+        self.start()
+        self.accept()
+        self.describe()
+        self.setup_video()
+        self.request(3, "PLAY", self.base)
+        with closing(Client(self.port)) as waiting:
+            waiting.call("DESCRIBE", 404)
+        self.camera.sendall(reply(3, SESSION))
+        wait_for(self.root, "pull_live")
+        with closing(Client(self.port)) as viewer:
+            viewer.play()
+            self.camera.sendall(block(6, rtp(1, DELTA)) + block(6, rtp(2)))
+            viewer.expect(rtp(2))
+
+    def test_redirect_and_auth_challenge_retry_the_original_source(self):
+        self.start()
+        self.accept()
+        self.camera.sendall(reply(1, f"Location: {self.base}other\r\n", status="302 Found"))
+        self.assertEqual(self.retry("pull_status"), 1000)
+        self.accept()
+        self.camera.sendall(reply(1, 'WWW-Authenticate: Basic realm="private"\r\n', status="401 Unauthorized"))
+        self.assertEqual(self.retry("pull_status", 2), 2000)
+        self.assertEqual([row["status"] for row in entries(self.root, "closed")], ["302", "401"])
+        self.assertNotIn("private", (self.root / "server.log").read_text())
+
     def test_upstream_never_selects_a_different_authority(self):
         self.start()
         self.accept()
@@ -273,7 +337,8 @@ class PullTests(unittest.TestCase):
         issue(keys)
         for text in ("", f"/bad {self.url}\n/bad {self.url}", f"/live {self.url} junk",
                      "/live rtsp://user:private@10.0.0.2/abc", "/live rtsp://example.invalid/path",
-                     "/live rtsp://192.0.2.12/live", "/live rtsps://127.0.0.1/live", "#" * 65537):
+                     "/live rtsp://192.0.2.12/live", "/live rtsps://127.0.0.1/live", "/live rtsp:///live",
+                     "/live rtsp://:554/x", "/live rtsp://127.0.0.1:/x", "#" * 65537):
             self.file.write_text(text)
             reject()
         self.file.write_text(f"/missing {self.url}")

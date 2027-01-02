@@ -1,0 +1,44 @@
+{
+  "hakudo_rtsp": {
+    "seconds": 8,
+    "video_frames": 240,
+    "audio_frames": 373,
+    "max_abs_ms": 0.036,
+    "offsets_us": [-16, -6, 26, 36, 25, -7, 13]
+  },
+  "hakudo_rtsps": {
+    "seconds": 8,
+    "video_frames": 240,
+    "audio_frames": 373,
+    "max_abs_ms": 0.05,
+    "offsets_us": [30, 29, 40, 50, 50, 28, -4]
+  },
+  "hakudo_rtsps_long": {
+    "seconds": 75,
+    "video_frames": 2250,
+    "audio_frames": 3514,
+    "max_abs_ms": 0.056,
+    "offsets_us": [
+      30, 19, 40, 29, 18, 39, 6, 17, 27, 15, 15, 14, 23, 23,
+      33, 32, 21, 0, 19, 40, -3, 39, 17, 17, 38, 36, 36, 35,
+      2, 2, 12, 22, 32, 42, 31, 20, 29, 29, 18, 27, 5, 15,
+      26, 25, 56, 24, 23, 23, 11, 11, 41, -1, 19, 19, 18, 28,
+      17, 38, 6, 36, 36, 25, 23, 44, 22, 22, 11, 11, 10, 42,
+      19, 19, 28, 28
+    ]
+  },
+  "mediamtx_relay": {
+    "seconds": 8,
+    "video_frames": 240,
+    "audio_frames": 375,
+    "max_abs_ms": 25.158,
+    "offsets_us": [25158, 25147, 25136, 25157, 25146, 25125, 25156]
+  },
+  "mediamtx_direct": {
+    "seconds": 8,
+    "video_frames": 240,
+    "audio_frames": 419,
+    "max_abs_ms": 25.139,
+    "offsets_us": [25139, 25139, 25139, 25139, 25139, 25139, 25139]
+  }
+}
