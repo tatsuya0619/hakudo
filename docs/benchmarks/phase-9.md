@@ -20,7 +20,7 @@ The [server at `153cde8`](https://github.com/tatsuya0619/hakudo/commit/153cde850
 
 ## Reproduce
 
-Run these commands from the repository root in the development shell. Each test needs a fresh output directory. The RTSPS test issues temporary credentials and removes them at exit. CI runs the two 16-second playback commands and a short recovery check.
+Run these commands from the repository root in the development shell. Each test needs a fresh output directory. The RTSPS test issues temporary credentials and removes them at exit. CI runs the two 16-second playback commands and a short recovery check. To repeat the macOS CI settings, add `--sync video` to both short playback commands. The short results recorded below use the default audio clock.
 
 ```sh
 ./scripts/check
@@ -87,7 +87,9 @@ After ten seconds of extra time, the dummy player still reported a playback cloc
 
 We used the [same encoder, filters and dummy devices](../../experiments/phase9/player_control.py) to play a 32-second local MP4 without RTSP or Hakudo. We alternated which clock ran first over five pairs. Every player decoded 960 video and 1,500 audio frames. The [ten trials](phase-9/player-control.json) took 33.036 s with the audio clock and 32.216 s with the video clock at the median, measured from launch through exit. Within each pair, the audio run took 0.748–0.899 s longer.
 
-The slowdown can occur in the local player with dummy output alone. These measurements do not isolate a particular SDL component or predict playback speed with a real audio device. We kept the default audio clock in CI and tested both choices separately on the long stream.
+The slowdown can occur in the local player with dummy output alone. These measurements do not isolate a particular SDL component or predict playback speed with a real audio device. We tested both choices separately on the long stream.
+
+The [first macOS CI run](https://github.com/tatsuya0619/hakudo/actions/runs/53286726433/job/165021763553) timed out during the short RTSP test. The original exception did not distinguish a stuck publisher from a player still draining. It cannot establish the cause on that runner. Based on the local controls, macOS CI now uses the video clock for these dummy outputs. Linux CI still uses the default audio clock. Both use the same deadlines and decoded frame and marker checks. A timeout now identifies the process and, for FFplay, includes the relay counts and the last available playback clock and queue sizes.
 
 ## Startup and audio packet count
 

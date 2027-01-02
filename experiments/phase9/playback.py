@@ -64,6 +64,18 @@ def client(directory, command, stdout=subprocess.DEVNULL):
                 proc.wait()
 
 
+def playback_progress(directory):
+    log = (directory / "ffplay.log").read_text(errors="replace")
+    clocks = re.findall(
+        r"[-+]?\d+\.\d+ A-V:\s*[-+]?\d+\.\d+ fd=\s*\d+ aq=\s*\d+KB vq=\s*\d+KB", log
+    )
+    ended = entries(directory, "source_end")
+    source = "no source_end"
+    if ended:
+        source = f"{ended[-1]['frames']} pictures, {ended[-1].get('audio_aus', 'unknown')} AAC units"
+    return f"published={source}, last player clock={clocks[-1] if clocks else 'unavailable'}"
+
+
 def play(args, keys, url):
     directory = args.output
     progress = directory / "progress.log"
@@ -92,12 +104,18 @@ def play(args, keys, url):
             try:
                 if source.wait(timeout=2):
                     raise RuntimeError("publisher failed, see ffmpeg.log")
-                finished = time.monotonic()
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("FFmpeg timed out, see progress.log and ffmpeg.log") from None
+            finished = time.monotonic()
+            try:
                 if viewer.wait(timeout=max(10, args.duration * 0.06)):
                     raise RuntimeError("viewer failed, see ffplay.log")
-                drained = time.monotonic()
-            except subprocess.TimeoutExpired:
-                raise RuntimeError("playback timed out, see ffmpeg.log and ffplay.log") from None
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"FFplay did not finish within {exc.timeout:g} s of FFmpeg exit "
+                    f"with the {args.sync} clock, {playback_progress(directory)}"
+                ) from None
+            drained = time.monotonic()
     return {
         "master_clock": args.sync,
         "publisher_runtime_s": round(finished - started, 3),

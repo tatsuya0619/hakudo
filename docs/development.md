@@ -164,7 +164,7 @@ The [build script](../scripts/build) verifies the CPU and executable format with
 
 ## Verify playback without a display
 
-The Mac and Linux checks use the same procedure. After building with `./scripts/check`, run this in the same development shell from the repository root. Choose an output directory that does not yet exist.
+After building with `./scripts/check`, run this in the same development shell from the repository root. Choose an output directory that does not yet exist. The commands select the [same FFplay clock as CI](benchmarks/phase-9.md#local-file-control) for dummy audio output.
 
 ```sh
 work=$(mktemp -d)
@@ -174,8 +174,10 @@ python3 -B experiments/phase3/multistream.py "$work/multiple" --binary server/ha
   --references "$work/playback/result.json" "$work/defaults/result.json"
 python3 -B experiments/phase8/playback.py "$work/protected" --binary server/hakudo \
   --reference "$work/defaults/result.json"
-python3 -B experiments/phase9/playback.py "$work/audio"
-python3 -B experiments/phase9/playback.py "$work/audio-tls" \
+clock=audio
+if [ "$(uname -s)" = Darwin ]; then clock=video; fi
+python3 -B experiments/phase9/playback.py "$work/audio" --sync "$clock"
+python3 -B experiments/phase9/playback.py "$work/audio-tls" --sync "$clock" \
   --tls --reverse --rate 44100 --mono --packet-size 300
 python3 -B experiments/phase9/recovery.py "$work/audio-recovery"
 ```

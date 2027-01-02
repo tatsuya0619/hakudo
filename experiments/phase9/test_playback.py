@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from playback import playback_progress
 from sync_markers import analyze, summarize
 
 
@@ -28,6 +29,15 @@ class PlaybackTests(unittest.TestCase):
                         out.write(f"lavfi.silence_end={onset}\n")
                 out.write("lavfi.astats.Overall.Number_of_samples=1024.000000\n")
         return directory
+
+    def test_timeout_diagnostic_separates_publication_and_player_progress(self):
+        directory = self.fixture()
+        (directory / "server.log").write_text("event=accepted\n")
+        self.assertEqual(playback_progress(directory), "published=no source_end, last player clock=unavailable")
+        (directory / "server.log").write_text("event=source_end frames=240 audio_aus=375\n")
+        line = "6.02 A-V: -0.023 fd=   0 aq=    2KB vq=   11KB"
+        (directory / "ffplay.log").write_text(f"1.25 A-V:  0.001 fd= 0 aq= 1KB vq= 1KB\r{line} sq= 0B\r")
+        self.assertEqual(playback_progress(directory), f"published=240 pictures, 375 AAC units, last player clock={line}")
 
     def test_join_and_shared_clock(self):
         result = analyze(self.fixture(), 8, 48000, False)

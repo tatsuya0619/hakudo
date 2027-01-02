@@ -22,10 +22,13 @@ jobs:
         include:
           - runner: macos-26
             arch: arm64
+            clock: video
           - runner: ubuntu-24.04
             arch: x86_64
+            clock: audio
           - runner: ubuntu-24.04-arm
             arch: aarch64
+            clock: audio
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     defaults:
@@ -66,8 +69,10 @@ jobs:
             --reference "$RUNNER_TEMP/hakudo-playback-defaults/result.json"
 
       - name: Check H.264 and AAC sync on RTSP and RTSPS
+        env:
+          PLAYER_CLOCK: ${{ matrix.clock }}
         run: |
-          python3 -B experiments/phase9/playback.py "$RUNNER_TEMP/hakudo-av"
-          python3 -B experiments/phase9/playback.py "$RUNNER_TEMP/hakudo-av-tls" \
+          python3 -B experiments/phase9/playback.py "$RUNNER_TEMP/hakudo-av" --sync "$PLAYER_CLOCK"
+          python3 -B experiments/phase9/playback.py "$RUNNER_TEMP/hakudo-av-tls" --sync "$PLAYER_CLOCK" \
             --tls --reverse --rate 44100 --mono --packet-size 300
           python3 -B experiments/phase9/recovery.py "$RUNNER_TEMP/hakudo-av-recovery"
