@@ -2,6 +2,8 @@
 
 **Policy agreed on 2027-01-01 JST** · Updates the [distribution goal in ADR 0005](0005-dependencies.md) · [Checks before publication and distribution](../release.md)
 
+[ADR 0017](0017-protected-access.md) keeps a single executable and adds OpenSSL to the notice review.
+
 [ADR 0011](0011-hakudo.md) updated the product and executable names. The license and distribution policy remain unchanged.
 
 ## Context

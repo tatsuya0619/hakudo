@@ -1,6 +1,6 @@
 # Development guide
 
-Test the [server](../server/) on a trusted machine that only you use. The listener binds to `127.0.0.1`. Other processes on the machine can publish and watch without authentication.
+Test the [server](../server/) on a trusted machine that only you use. The default listener binds to `127.0.0.1`. Other processes on the machine can publish and watch without authentication. See [protected access](protected-access.md) to use TLS on loopback or a controlled LAN.
 
 [Scope and limits](relay.md) · [Recovery](recovery.md) · [Distribution and reproducibility](release.md) · [Project status](status.md) · [Roadmap](roadmap.md)
 
@@ -9,8 +9,8 @@ Test the [server](../server/) on a trusted machine that only you use. The listen
 | Task | Tools or platforms | Details |
 | --- | --- | --- |
 | Implementation and tests | Blood and its built-in test runner | Pinned to 0.0.30. [Set up and check the version](#install-blood-manually). |
-| Builds and functional tests | Apple Silicon Mac, Ubuntu 24.04 on x86_64 and arm64 | Use the [Nix development shell](#set-up-the-development-environment-with-nix) or install the tools manually. |
-| Publishing and playback | FFmpeg as publisher, FFplay as viewer | We tested RTSP/TCP and H.264 with 9.0.2. |
+| Builds and functional tests | Apple Silicon Mac, Ubuntu 24.04 on x86_64 and arm64 | Use the [Nix development shell](#set-up-the-development-environment-with-nix). |
+| Publishing and playback | FFmpeg as publisher, FFplay as viewer | We tested RTSP and RTSPS over TCP with H.264 and 9.0.2. |
 | Performance comparison | MediaMTX | We [measured the baseline](benchmarks/phase-2.md) with v1.23.0. |
 | Load generation and measurements | Go 1.27.4 and Python 3.10 or later | Standard libraries only. Process measurements require macOS. |
 
@@ -21,7 +21,7 @@ The [short Mac test](release.md#run-the-combined-check) requires Python 3.10 or 
 Install [Nix](https://nix.dev/install-nix) and the build tools for your operating system.
 
 - **macOS 15 or later on Apple Silicon** · Install Xcode Command Line Tools. Run `xcrun clang --version`. Blood requires Apple Clang 17+ or upstream Clang 18+.
-- **Ubuntu 24.04** · Install `build-essential`, `clang`, and `binutils`. The shell uses `/usr/bin/clang`. The default build links against the system glibc. The [static build](#build-a-static-linux-executable) includes musl. Nix supplies LLD and musl. For [Blood 0.0.30](https://github.com/anomalyco/blood/blob/v0.0.30/README.md#L54-L63) on x86_64, use Clang 16 or later and a Haswell or Zen CPU or newer. On arm64, use Clang 18 or later and a CPU equivalent to Graviton2 or Raspberry Pi 5 or newer.
+- **Ubuntu 24.04** · Install `build-essential`, `clang`, and `binutils`. The shell uses `/usr/bin/clang`. Nix supplies LLD and musl for the [static executable](#build-a-static-linux-executable). Native compiler tests still use the host ABI. For [Blood 0.0.30](https://github.com/anomalyco/blood/blob/v0.0.30/README.md#L54-L63) on x86_64, use Clang 16 or later and a Haswell or Zen CPU or newer. On arm64, use Clang 18 or later and a CPU equivalent to Graviton2 or Raspberry Pi 5 or newer.
 
 Run this command from the repository root.
 
@@ -29,7 +29,7 @@ Run this command from the repository root.
 nix develop --no-update-lock-file
 ```
 
-The [development shell](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-develop) uses the versions in [flake.nix](../flake.nix) and [flake.lock](../flake.lock). It provides Blood 0.0.30, Go 1.27.4, Python 3.14.10, and FFmpeg 9.0.2, including FFplay and FFprobe. Run `exit` to return to your original shell. Only comparisons need [a separate MediaMTX installation](release.md#compare-with-mediamtx).
+The [development shell](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-develop) uses the versions in [flake.nix](../flake.nix) and [flake.lock](../flake.lock). It provides Blood 0.0.30, Go 1.27.4, Python 3.14.10, OpenSSL 3.5.9 and FFmpeg 9.0.2, including FFplay and FFprobe. Build with `./scripts/build` and launch `./server/hakudo` from the repository root. Run `exit` to return to your original shell. Only comparisons need [a separate MediaMTX installation](release.md#compare-with-mediamtx).
 
 - If `nix-command` or `flakes` is disabled, use `nix --extra-experimental-features 'nix-command flakes' develop --no-update-lock-file` instead.
 - For automatic environment switching, enable the shell hook for [direnv](https://direnv.net/man/direnv.1.html) 2.38.0 or later. Review [.envrc](../.envrc) and run `direnv allow`. If [prompted to approve](https://direnv.net/man/direnv-stdlib.1.html) `flake.nix` and `flake.lock`, review both and run `direnv allow` again. Review the files again whenever they change.
@@ -45,7 +45,7 @@ The [development shell](https://nix.dev/manual/nix/stable/command-ref/new-cli/ni
 
 ### Install Blood manually
 
-Install the OS tools listed above even if you skip Nix. On Ubuntu, also install `lld` and, for the [static build](#build-a-static-linux-executable), `musl-dev`. The following example downloads the [official Blood 0.0.30 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.30) with `curl`, verifies its SHA-256 with `shasum`, and extracts it into a temporary directory.
+Installing Blood alone works for the Phase 1 prototype. The relay also needs headers and static archives. Use the development shell for the supported build. The following example downloads the [official Blood 0.0.30 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.30) with `curl`, verifies its SHA-256 with `shasum`, and extracts it into a temporary directory.
 
 ```sh
 blood_dir=$(mktemp -d "${TMPDIR:-/tmp}/hakudo-blood.XXXXXXXX") && (
@@ -63,32 +63,38 @@ blood_dir=$(mktemp -d "${TMPDIR:-/tmp}/hakudo-blood.XXXXXXXX") && (
 ) && export PATH="$blood_dir:$PATH"
 ```
 
-When you see `blood 0.0.30`, continue to [step 1 in the README](../README.md#1-start-the-server) in the same terminal. The `PATH` change applies only to this shell. If you install `blood` elsewhere, keep `std-store/` and `share/` from the same distribution alongside it.
+Check for `blood 0.0.30`. The `PATH` change applies only to this shell. If you install `blood` elsewhere, keep `std-store/` and `share/` from the same distribution alongside it.
+
+The [build script](../scripts/build) stages a fresh package under `dist/` and uses `blood --frozen`. Blood needs regular files for the [native interface](../server/tls.c). The script copies the headers under `include/openssl` and the static `libssl.a` and `libcrypto.a` archives under `lib` inside the temporary package. Direct Blood calls in `server/` lack those files.
+
+If you manage the toolchain yourself, match [the shell](../flake.nix). Set `HAKUDO_OPENSSL_DEV` and `HAKUDO_OPENSSL` to the native header and library prefixes. The former contains `include/openssl`, the latter `lib`. Linux also needs the corresponding musl prefixes `HAKUDO_MUSL_OPENSSL_DEV` and `HAKUDO_MUSL_OPENSSL`, `HAKUDO_MUSL_DEV/include`, `BLOOD_MUSL_SYSROOT/lib`, LLD and Clang. Keep ABI, CPU and versions consistent. The tests need the OpenSSL CLI. None of these paths or tools is required at runtime.
 
 ## Publish and watch a stream
 
-When switching from an older version, rebuild in `server` and start `./hakudo`. An older executable may still be present after the build. Pass the server path with `--hakudo` to the Phase 4 scripts `measure.py`, `pacing.py`, and `recovery.py`. Use `--binary` with the Phase 3 script `load.py`. See the [rename and historical test records](decisions/0011-hakudo.md).
+When switching from an older version, run `./scripts/build && ./server/hakudo` from the repository root. An older executable may still be present after the build. Pass the server path with `--hakudo` to the Phase 4 scripts `measure.py`, `pacing.py`, and `recovery.py`. Use `--binary` with the Phase 3 script `load.py`. See the [rename and historical test records](decisions/0011-hakudo.md).
 
 Follow the [test stream instructions](../README.md#watch-a-test-stream) to start the server, publish, and watch. If streaming fails, check the following.
 
 - Check for `libx264` support with `ffmpeg -hide_banner -encoders | grep ' libx264 '`. FFmpeg 9.0.2 can use its default B-frame and packet size settings. Keep `-an` and use frequent keyframes. The sample's 2-second interval fits the default 3-second wait for an IDR.
 - Use `rtsp://127.0.0.1:8554/live` for both the publisher and the viewer. Use IPv4 loopback. To [publish another stream](../README.md#add-a-second-stream), change the path in both URLs. Names are case-sensitive. Viewing before the publisher starts returns `404`. Joining midstream can take about 2 seconds while waiting for the next IDR frame, plus FFplay startup and decoder setup.
 - For RTSP 415, check the [input diagnostics](relay.md#input-diagnostics) in the server log. If the relay reports `rtp_too_large`, check the sender's packet size and the relay's `--rtp-bytes` setting.
-- Run `./hakudo --help` to see limits and units. After Ctrl+C, `event=stopped` should report 0 for `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream`.
+- Run `./server/hakudo --help` to see limits and units. After Ctrl+C, `event=stopped` should report 0 for `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream`.
 
-By default, Hakudo disconnects a slow viewer if the send queue cannot stay within its limits. On macOS, `./hakudo --resync 1` lets you try [dropping unsent video and waiting for the next IDR on the same connection](relay.md#experimental-recovery-for-slow-viewers). Depending on when reads resume, [video may fail to return even while the connection stays open](benchmarks/phase-4.md#delaying-read-resumption-by-05-seconds). Use this option for comparison experiments.
+By default, Hakudo disconnects a slow viewer if the send queue cannot stay within its limits. For plaintext RTSP on macOS, `./server/hakudo --resync 1` lets you try [dropping unsent video and waiting for the next IDR on the same connection](relay.md#experimental-recovery-for-slow-viewers). Depending on when reads resume, [video may fail to return even while the connection stays open](benchmarks/phase-4.md#delaying-read-resumption-by-05-seconds). Use this option for comparison experiments.
 
 To [monitor frame progress](relay.md#monitor-frame-progress), add `--health-ms 1000` when starting the relay. Watch the `event=health` lines in its terminal. Stop sending video without closing the publisher connection to see the state change to `stalled`. Stopping FFmpeg with Ctrl+C closes the connection and ends the stream instead.
 
 ## Set connection and memory limits
 
-Pass the limits at startup in `server`. The defaults allow 1,024 connections, 32 MiB per path, and 64 MiB in total. The connection count includes every publisher, viewer and connection in setup. To change only the connection count, specify a positive integer, for example `./hakudo --max-connections 2048`. Passing `0` prevents startup.
+Pass limits when starting `./server/hakudo` from the repository root. The defaults set ceilings of 1,024 connections, 32 MiB per path, and 64 MiB in total. The connection count includes every publisher, viewer and connection in setup. To change only the connection count, specify a positive integer, for example `./server/hakudo --max-connections 2048`. Passing `0` prevents startup.
 
-This example sets 10,000 connections, 128 MiB per path, and 256 MiB in total. On the tested Mac, send slots alone require 61,440,000 B for 10,000 connections (48 B × 128 slots × 10,000 connections). Putting all these clients on one path would exceed the default 32 MiB path budget. We have not measured streaming performance with 10,000 viewers.
+For protected access, add [all five TLS and grant options](protected-access.md#start-the-relay). The [additional TLS reservations](relay.md#how-the-reservations-work) can limit admission well before the socket cap. The [1,000-viewer comparison](benchmarks/phase-8.md) uses 256 MiB for both modes. Leave headroom for simultaneous handshakes and input growth.
+
+This plaintext example sets 10,000 connections, 128 MiB per path, and 256 MiB in total. On the tested Mac, send slots alone require 61,440,000 B for 10,000 connections (48 B × 128 slots × 10,000 connections). Putting all these clients on one path would exceed the default 32 MiB path budget. We have not measured streaming performance with 10,000 viewers.
 
 ```sh
 ulimit -n
-./hakudo --max-connections 10000 --stream-bytes 134217728 --process-bytes 268435456
+./server/hakudo --max-connections 10000 --stream-bytes 134217728 --process-bytes 268435456
 ```
 
 - Check `max` in `event=ready` for the admission limit. Hakudo leaves 16 file descriptors (FDs) free. With `ulimit -n` at 4,096, the log shows `max=4080`. To use all 10,000 connections, set the soft FD limit to at least 10,016.
@@ -99,14 +105,14 @@ ulimit -n
 For the [100-stream comparison](benchmarks/phase-7.md), we used the following settings for both workloads. The 100 publishers and 1,000 viewers together require 1,100 connections. The process reserves space for each source and one frame per path, so the default 64 MiB is too small for this test.
 
 ```sh
-(ulimit -Sn 2048 && ./hakudo --max-connections 1100 --process-bytes 134217728)
+(ulimit -Sn 2048 && ./server/hakudo --max-connections 1100 --process-bytes 134217728)
 ```
 
 [Reservations and RSS](relay.md#connection-lifetime-and-budgets) · [Why the limits are independent](decisions/0009-connection-limits.md)
 
 ## Required PR and CI checks
 
-[GitHub Actions](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. Three [runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) run in parallel on macOS 26 arm64 and Ubuntu 24.04 x86_64 and arm64. Each builds and tests the server, then [checks decoded video with both publishing profiles separately and together](#verify-playback-without-a-display). The Ubuntu jobs also build the [static executable](#build-a-static-linux-executable) and repeat the TCP and playback tests with it. CI uploads no binaries or test video.
+[GitHub Actions](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. Three [runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) run in parallel on macOS 26 arm64 and Ubuntu 24.04 x86_64 and arm64. Each builds one release executable and uses it for both the local and protected [video checks](#verify-playback-without-a-display). CI uploads no binaries or test video.
 
 To use the same tools locally, run this command from the repository root.
 
@@ -114,7 +120,7 @@ To use the same tools locally, run this command from the repository root.
 nix develop --no-update-lock-file -c ./scripts/check
 ```
 
-Inside the development shell, run `./scripts/check` directly. The same script works with a manual installation of [Blood and OS tools](#install-blood-manually), Go with cgo enabled, and Python 3.11 or later.
+Inside the development shell, run `./scripts/check` directly. For a manual setup, see the [build inputs](#install-blood-manually). Also provide Go with cgo enabled and Python 3.11 or later.
 
 The [check script](../scripts/check) covers the following.
 
@@ -123,10 +129,11 @@ The [check script](../scripts/check) covers the following.
 - [Playback, reconnection, and delivery records from Phase 3 and after optimization](../experiments/phase3/test_evidence.py), plus [integration tests over real TCP connections](../experiments/phase3/test_relay.py)
 - [Phase 4 comparison conditions and saved results](../experiments/phase4/) and [Phase 5 recovery tests and records](../experiments/phase5/)
 - [Phase 7](../experiments/phase7/) checks for packet routing, delivery and the saved measurement series
+- [Phase 8](../experiments/phase8/) checks for mutual TLS, grant enforcement, stream health, timeouts and cleanup
 
 If FFmpeg is present, the script also checks decoding of a small IDR frame. Running `scripts/check` alone requires neither FFplay nor MediaMTX. Run endurance tests separately.
 
-On macOS, `otool` verifies standard library paths. For the default Linux build, `readelf` checks the architecture-specific loader and glibc shared libraries. The Linux check rejects `RPATH` and `RUNPATH`. Linux tests count open FDs via `/proc/<pid>/fd`. Only macOS runs the 2 process measurement tests and 4 comparative tests of `--resync 1`. Linux checks that the server rejects `--resync 1` at startup.
+On macOS, `otool` verifies standard library paths. On Linux, `readelf` verifies that the executable is static. Linux tests count open FDs via `/proc/<pid>/fd`. Only macOS runs the 2 process measurement tests and 4 comparative tests of `--resync 1`. Linux checks that the server rejects `--resync 1` at startup.
 
 The `test_more_than_1024_viewers` test connects 1 publisher and 1,025 viewers at once. It skips when the soft FD limit is below 1,090, leaving the load generator 64 extra descriptors. CI checks that FFmpeg starts and sets the soft FD limit to 2,048 so decoding and the 1,025-viewer test both run. If your soft limit is low and the hard limit allows it, run `(ulimit -Sn 2048 && ./scripts/check)` inside the development shell.
 
@@ -135,48 +142,23 @@ To check the server on its own, run the following.
 ```sh
 (
   set -e
-  cd server
   export BLOOD_THREADS=2 BLOOD_NO_VERDICT_CACHE=1
-  blood --frozen check
-  blood --frozen lint
-  blood --frozen test --engine native --timeout 20
-  blood --frozen build --release
+  ./scripts/build --blood check
+  ./scripts/build --blood lint
+  ./scripts/build --blood test --engine native --timeout 20
+  ./scripts/build
 )
 python3 -B -m unittest discover -s experiments/phase3 -v
+python3 -B -m unittest discover -s experiments/phase8 -v
 ```
 
-For changes to memory boundaries or ownership, you can also run `blood --frozen test --engine native --release --timeout 35 --asan` in `server`. Replace the final option with `--ubsan`, `--guard`, or `--guard=underflow` for separate checks.
+For changes to memory boundaries or ownership, you can also run `./scripts/build --blood test --engine native --release --timeout 35 --asan` from the root. Replace the final option with `--ubsan`, `--guard`, or `--guard=underflow` for separate checks.
 
 ## Build a static Linux executable
 
-Ubuntu 24.04 on x86_64 and arm64 is supported. The build selects the [Blood 0.0.30 musl target](https://github.com/anomalyco/blood/blob/v0.0.30/compiler/drive_core/toolchain/link_exec.blood#L133-L164) for the host CPU. It leaves the default `server/hakudo` in place.
+Ubuntu 24.04 on x86_64 and arm64 is supported. The build selects the [Blood 0.0.30 musl target](https://github.com/anomalyco/blood/blob/v0.0.30/compiler/drive_core/toolchain/link_exec.blood#L133-L164) for the host CPU. Run `./scripts/build` in the Nix shell. The same `server/hakudo` handles plaintext loopback and authenticated TLS. There is no separate glibc release.
 
-At the repository root, open the [development shell](#set-up-the-development-environment-with-nix) and run this command. The same command works with a [manual setup](#install-blood-manually).
-
-```sh
-./scripts/build-linux-static
-```
-
-The [build script](../scripts/build-linux-static) verifies the CPU and executable format with `readelf`. It rejects files that require a dynamic loader or shared libraries. After checking startup with `--help`, it saves the executable at the path for your CPU.
-
-| CPU | Executable |
-| --- | --- |
-| x86_64 | `dist/linux-x86_64-musl/hakudo` |
-| arm64 | `dist/linux-aarch64-musl/hakudo` |
-
-If a build fails, an earlier executable may remain. Once the build succeeds, run the same connection and playback tests as CI.
-
-```sh
-work=$(mktemp -d)
-binary="dist/linux-$(uname -m)-musl/hakudo"
-(ulimit -Sn 2048 && python3 -B experiments/phase3/test_relay.py --binary "$binary") &&
-  python3 -B experiments/phase3/playback.py "$work/playback" --binary "$binary" &&
-  python3 -B experiments/phase3/playback.py "$work/defaults" --binary "$binary" --ffmpeg-defaults &&
-  python3 -B experiments/phase3/multistream.py "$work/multiple" --binary "$binary" \
-    --references "$work/playback/result.json" "$work/defaults/result.json"
-```
-
-Linux skips the 4 macOS-only tests of `--resync 1`. The [playback test](#verify-playback-without-a-display) uses the same criteria as the default build.
+The [build script](../scripts/build) verifies the CPU and executable format with `readelf`. It rejects a dynamic loader, dynamic section or shared libraries. It checks startup with `--help` before replacing `server/hakudo`. An older executable can remain after a failed build. Run the [required checks](#required-pr-and-ci-checks) and the playback commands below to check actual behavior. Linux skips the macOS-only tests of `--resync 1`.
 
 ## Verify playback without a display
 
@@ -188,6 +170,8 @@ python3 -B experiments/phase3/playback.py "$work/playback" --binary server/hakud
 python3 -B experiments/phase3/playback.py "$work/defaults" --binary server/hakudo --ffmpeg-defaults
 python3 -B experiments/phase3/multistream.py "$work/multiple" --binary server/hakudo \
   --references "$work/playback/result.json" "$work/defaults/result.json"
+python3 -B experiments/phase8/playback.py "$work/protected" --binary server/hakudo \
+  --reference "$work/defaults/result.json"
 ```
 
 The first command uses the original `-bf 0 -pkt_size 1200` input. The second omits just these two overrides. It checks that the reference includes packets larger than 1,452 B, no packets larger than 1,472 B and at least one backwards step in presentation time. Each profile has its own reference.
@@ -196,7 +180,9 @@ In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 fram
 
 The [simultaneous test](../experiments/phase3/multistream.py) runs the two profiles on `/live` and `/floor/camera-2` with one FFplay viewer each. It requires all four connections to overlap and both sets of 180 decoded frames to match their respective references. Use the two `result.json` files from the same environment in the order shown above. Omit `--references` to generate both references directly.
 
-On success, look for `result.json` in `$work/playback`, `$work/defaults` and `$work/multiple`. Each directory has its own `server.log`. For a single stream, inspect `ffmpeg.log`, `first/ffplay.log` and `second/ffplay.log`. The simultaneous test keeps FFmpeg and FFplay logs together under `live/` and `floor/camera-2/`.
+The [protected test](../experiments/phase8/playback.py) uses a separate client identity for each role and checks 180 ordered frames against the default FFmpeg reference. Omit `--reference` to generate its reference directly.
+
+On success, look for `result.json` in `$work/playback`, `$work/defaults`, `$work/multiple` and `$work/protected`. Each directory has its own `server.log`. For plaintext single-stream tests, inspect `ffmpeg.log`, `first/ffplay.log` and `second/ffplay.log`. The protected run writes `$work/protected/ffmpeg.log` and `$work/protected/ffplay.log`. The simultaneous test keeps FFmpeg and FFplay logs together under `live/` and `floor/camera-2/`.
 
 ## Check stability and recovery
 
@@ -210,9 +196,8 @@ To run just the [generated parser tests](../server/roundtrip_tests.blood) includ
 
 ```sh
 (
-  cd server || exit 1
   BLOOD_JOBS=1 BLOOD_TEST_TIMEOUT_MS=30000 BLOOD_NO_VERDICT_CACHE=1 \
-    blood --frozen test --tag roundtrip --engine vm --fuzz 512
+    ./scripts/build --blood test --tag roundtrip --engine vm --fuzz 512
 )
 ```
 

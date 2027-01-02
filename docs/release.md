@@ -4,7 +4,7 @@
 
 **Hakudo uses the [MIT license](../LICENSE).** [Build it from source](../README.md#try-it-in-one-terminal). We have not released prebuilt binaries. The [distribution policy](decisions/0010-oss-distribution.md) calls for one executable on macOS. The owner will decide separately whether to distribute v0.1.0.
 
-[Source builds and playback tests](development.md#required-pr-and-ci-checks) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. Use a trusted, single-user machine. One process can relay [multiple H.264 streams](relay.md#stream-names). The server does not support LAN access, audio, recording, authentication, or encryption.
+[Source builds and playback tests](development.md#required-pr-and-ci-checks) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. Use a trusted, single-user machine. One process can relay [multiple H.264 streams](relay.md#stream-names). For [controlled LAN tests](protected-access.md) the same executable can require client certificates and path grants. The server has no audio or recording.
 
 ## Source import
 
@@ -110,13 +110,13 @@ We verified startup, forwarding, shutdown, and removal with 1 executable, plus d
 
 ## Instructions for first-time testers
 
-On Linux, check playback with both the [default build](development.md#verify-playback-without-a-display) and the [static build](development.md#build-a-static-linux-executable). Before distributing a static build, check [notices for musl and other included components](../THIRD-PARTY-NOTICES.md#distributing-executables) and the rebuild procedure for updates. The standalone deployment and short comparison below target Apple Silicon Macs.
+On Linux, check [local and protected playback](development.md#verify-playback-without-a-display) with the [static executable](development.md#build-a-static-linux-executable). For every platform check the [OpenSSL and other third-party notices](../THIRD-PARTY-NOTICES.md#distributing-executables). Rebuild and retest after library updates. The standalone deployment and short comparison below target Apple Silicon Macs.
 
-Extract the selected commit into a fresh working directory. Run the commands from the repository root. Among the [required tools](development.md#tools-and-test-environments), the build needs Command Line Tools and [Blood 0.0.30](development.md#install-blood-manually). Video checks use FFmpeg with `libx264` and FFplay. The short comparison also uses Go and MediaMTX.
+Extract the selected commit into a fresh working directory. Run the commands from the repository root. Among the [required tools](development.md#tools-and-test-environments), the Mac build needs Command Line Tools and the [Nix shell](development.md#set-up-the-development-environment-with-nix) with Blood 0.0.30 and static OpenSSL. Video checks use FFmpeg with `libx264` and FFplay. The short comparison also uses Go and MediaMTX.
 
 Check `python3 --version` for **Python 3.10 or later**. If `/usr/bin/python3` on your Mac is 3.9, replace `python3` with the path to a supported interpreter. The combined test uses the same interpreter for child scripts. Starting Hakudo requires no Python installation.
 
-In the shell where you set up Blood using the [development guide](development.md#install-blood-manually), run `blood --version`. Check the FD limit with `ulimit -n`. You need at least 164 for the short comparison, 1,064 for the 1,000-viewer tests, and 1,090 for all [required checks](development.md#required-pr-and-ci-checks). Use Python 3.11 or later for the full suite.
+In the development shell, run `blood --version`. Check the FD limit with `ulimit -n`. You need at least 164 for the short comparison, 1,064 for the 1,000-viewer tests, and 1,090 for all [required checks](development.md#required-pr-and-ci-checks). Use Python 3.11 or later for the full suite.
 
 ### Run the combined check
 
@@ -150,7 +150,7 @@ echo "$work"
   set -eu
   unset BLOOD_TOOLCHAIN BLOOD_STD_STORE BLOOD_CPU BLOOD_CC MACOSX_DEPLOYMENT_TARGET
   blood --version
-  (cd server && BLOOD_THREADS=2 blood --frozen build --release)
+  BLOOD_THREADS=2 ./scripts/build
   shasum -a 256 server/hakudo
   python3 -B experiments/phase5/distribution.py "$work/install" --binary "$PWD/server/hakudo"
   python3 -B experiments/phase3/playback.py "$work/playback"
@@ -222,10 +222,11 @@ Track verification on another Mac separately from verification by someone outsid
 | `README.txt` | Offline instructions for supported environments, limitations, startup, FFmpeg and FFplay checks, shutdown, and removal. |
 | `LICENSE`, `THIRD-PARTY-NOTICES.md` | Hakudo's MIT license and notices for third-party works in the distribution. |
 | `notices/blood-0.0.30/` | For builds with this version of Blood, the original `LICENSE`, `THIRD-PARTY-NOTICES.md`, and `UNICODE-LICENSE.txt`. |
+| `notices/openssl-3.5.9/` | Matching `LICENSE.txt` and any required notices for the linked OpenSSL build. |
 
-Exclude the Blood toolchain, FFmpeg, FFplay, MediaMTX, Go, and Python. Record SHA-256 hashes for both the executable and the ZIP. Publish the ZIP checksum outside the archive.
+Exclude test keys, certificates, grants, the Blood toolchain, FFmpeg, FFplay, MediaMTX, Go, and Python. Record SHA-256 hashes for both the executable and the ZIP. Publish the ZIP checksum outside the archive.
 
-On 2027-01-01 JST we built a trial ZIP with this layout on the Mac mini using the executable from before the rename. After extraction, all 7 files matched the originals and only `myaku` had execute permission. The extracted executable passed the [standalone deployment check](../experiments/phase5/distribution.py) with results matching the [Phase 5 record](benchmarks/phase-5/distribution.json). This local trial did not test first launch after download or notarization.
+On 2027-01-01 JST we built a trial ZIP with the layout used before TLS support on the Mac mini using the executable from before the rename. After extraction, all 7 files matched the originals and only `myaku` had execute permission. The extracted executable passed the [standalone deployment check](../experiments/phase5/distribution.py) with results matching the [Phase 5 record](benchmarks/phase-5/distribution.json). This local trial did not test first launch after download or notarization.
 
 ## Proposed release procedure
 

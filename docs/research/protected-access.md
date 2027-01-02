@@ -1,6 +1,6 @@
 # Testing protected RTSP connections
 
-[Phase 8 plan](../phases/08-protected-access.md) · [Dependency policy](../decisions/0005-dependencies.md)
+[Phase 8 plan](../phases/08-protected-access.md) · [Dependency policy](../decisions/0005-dependencies.md) · [Decision](../decisions/0017-protected-access.md) · [Integrated checks](../benchmarks/phase-8.md)
 
 On 2027-01-02 JST we checked two questions before changing the listener. Can the existing clients send RTSP requests over mutually authenticated TLS? Can a Blood executable include a TLS implementation on the platforms we test? Both probes ran separately from the relay.
 

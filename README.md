@@ -2,9 +2,9 @@
 
 Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live H.264 streams over TCP without re-encoding. Use a different path for each publisher. Viewers choose a stream by opening its URL.
 
-**Use test video on a trusted, single-user machine.** Hakudo listens only on `127.0.0.1` and has no authentication or encryption. Other processes on the same host can publish and watch. Audio, recording, UDP, and LAN streaming are outside the [supported scope](docs/relay.md). Read the [security policy](SECURITY.md) before you start.
+**Start with synthetic video on a single-user machine.** By default, Hakudo accepts unencrypted RTSP only on `127.0.0.1`. Any local process can publish or watch. For a controlled private LAN, [enable RTSPS with client certificates](docs/protected-access.md) and give each client permission to publish or watch specific paths. Read the [security policy](SECURITY.md) first. Audio, recording and UDP remain outside the [supported scope](docs/relay.md).
 
-Build from source on an Apple Silicon Mac or Ubuntu 24.04 (x86_64 or arm64). The server runs as a single executable, `hakudo`, without a configuration file. Linux also supports a [static build that runs without glibc](docs/development.md#build-a-static-linux-executable). We don't distribute prebuilt binaries yet.
+Build from source on an Apple Silicon Mac or Ubuntu 24.04 (x86_64 or arm64). Each platform has one executable, `hakudo`, for both modes. It includes OpenSSL. The [Linux executable](docs/development.md#build-a-static-linux-executable) also includes musl and runs without glibc. We don't distribute prebuilt binaries yet.
 
 ## Try it in one terminal
 
@@ -19,7 +19,7 @@ git clone https://github.com/tatsuya0619/hakudo.git
 cd hakudo
 ```
 
-From the repository root, open the [development shell](docs/development.md#set-up-the-development-environment-with-nix). It provides [Blood 0.0.30](docs/development.md#install-blood-manually), Go, Python, FFmpeg with `libx264`, and FFplay.
+From the repository root, open the [development shell](docs/development.md#set-up-the-development-environment-with-nix). It provides [Blood 0.0.30](docs/development.md#install-blood-manually), Go, Python, OpenSSL, FFmpeg with `libx264`, and FFplay.
 
 ```sh
 nix develop --no-update-lock-file
@@ -28,7 +28,7 @@ nix develop --no-update-lock-file
 In that shell, build the relay and run the test.
 
 ```sh
-(cd server && BLOOD_THREADS=2 blood --frozen build --release) &&
+./scripts/build &&
   python3 -B experiments/phase3/playback.py "$(mktemp -d)/playback" --binary server/hakudo
 ```
 
@@ -42,20 +42,27 @@ python3 -B experiments/phase3/multistream.py "$(mktemp -d)/multiple"
 
 Look for 180 decoded frames on each of `/live` and `/floor/camera-2`. The test checks that each viewer received the correct video.
 
+To test authenticated publishing and playback locally with temporary certificates, run the following command. It compares 180 decoded frames against a direct decode.
+
+```sh
+python3 -B experiments/phase8/playback.py "$(mktemp -d)/protected"
+```
+
+The [protected access guide](docs/protected-access.md) covers creating identities, connecting from separate machines, checking permissions and spotting a stalled stream with `--health-ms 1000`.
+
 ## Watch a test stream
 
-On a machine with a display, open three terminals at the repository root. Run `nix develop --no-update-lock-file` in each one. If you prefer a manual setup, install [Blood 0.0.30 and the platform build tools](docs/development.md#install-blood-manually), FFmpeg with `libx264`, and FFplay. You can then skip the Nix command.
+On a machine with a display, open three terminals at the repository root. Run `nix develop --no-update-lock-file` in each one.
 
 ### 1. Start the server
 
 In the first terminal, run the following commands.
 
 ```sh
-cd server
-BLOOD_THREADS=2 blood --frozen build --release && ./hakudo
+./scripts/build && ./server/hakudo
 ```
 
-Wait for `event=ready port=8554`. If the port is busy, run `./hakudo --port 0` in `server`. Replace `8554` in all URLs below with the port in the log.
+Wait for `event=ready port=8554`. If the port is busy, run `./server/hakudo --port 0` from the repository root. Replace `8554` in all URLs below with the port in the log.
 
 ### 2. Publish with FFmpeg
 
@@ -105,6 +112,7 @@ If you see no video, check the [publishing and playback steps](docs/development.
 
 ## What we tested
 
+- The [protected access checks](docs/benchmarks/phase-8.md) cover client identity, per-path permissions, frame progress and the cost of TLS on loopback.
 - We [checked simultaneous playback](docs/benchmarks/phase-7.md) and measured the cost of serving 1,000 local viewers on one path or 100 paths. The load test uses [higher connection and process limits](docs/development.md#set-connection-and-memory-limits).
 - The [H.264 compatibility checks](docs/benchmarks/phase-6.md) cover B-frames, default FFmpeg packet sizes and dynamic RTP payload types.
 
@@ -115,7 +123,7 @@ The following tests predate the [rename to Hakudo](docs/decisions/0011-hakudo.md
 
 ## Development and license
 
-Run the following commands from the repository root to build the default executable, run the tests, and check playback as [CI](.github/workflows/ci.yml) does. On Ubuntu, follow up with the [static build and playback checks](docs/development.md#build-a-static-linux-executable).
+Run the following commands from the repository root to build the relay, run the tests and check playback as [CI](.github/workflows/ci.yml) does.
 
 ```sh
 nix develop --no-update-lock-file
@@ -124,7 +132,8 @@ work=$(mktemp -d)
   python3 -B experiments/phase3/playback.py "$work/playback" &&
   python3 -B experiments/phase3/playback.py "$work/defaults" --ffmpeg-defaults &&
   python3 -B experiments/phase3/multistream.py "$work/multiple" \
-    --references "$work/playback/result.json" "$work/defaults/result.json"
+    --references "$work/playback/result.json" "$work/defaults/result.json" &&
+  python3 -B experiments/phase8/playback.py "$work/protected" --reference "$work/defaults/result.json"
 ```
 
 [Development guide](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Instructions for agents](AGENTS.md)
