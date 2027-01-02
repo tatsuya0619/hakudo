@@ -10,6 +10,8 @@
 
 In [two 30-minute loopback runs](benchmarks/phase-9.md#thirty-minute-runs), FFplay decoded all 1,797 interior flash and tone pairs per run. The largest difference between the decoded timestamps was 0.071 ms. With dummy audio output, FFplay finished 48.32 seconds after publication ended using its default audio clock and 1.405 seconds after publication ended using the video clock. See the [player control](benchmarks/phase-9.md#playback-clock-control) before interpreting these numbers. We have not measured physical speaker or display timing.
 
+Both FFmpeg and FFplay decoded [all four audio formats](benchmarks/phase-9.md#ci-viewers) on the Mac mini. FFplay failed to exit on the hosted macOS runner during a short audio test. macOS CI checks both tracks with FFmpeg, while Linux CI uses FFplay. The cause of the hosted player's timeout remains open.
+
 The [video-only regression checks](benchmarks/phase-9.md#video-only-regression-checks) matched the decoded reference on seven playback sessions and nine reconnects. All regular viewers received every expected packet in the seven Hakudo load checks. The mixed subscription test checks routing for 1,000 viewers. Sustained audio throughput at that scale remains unmeasured.
 
 ## Phase 8

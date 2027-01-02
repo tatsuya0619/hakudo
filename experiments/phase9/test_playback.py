@@ -45,6 +45,21 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(result["audio_minus_video"]["pairs"], 5)
         self.assertEqual(result["audio_minus_video"]["median_ms"], 20)
 
+    def test_ffmpeg_zero_timestamp_only_applies_to_the_joining_idr(self):
+        directory = self.fixture()
+        (directory / "ffplay.log").rename(directory / "ffmpeg.log")
+        video = directory / "video.log"
+        video.write_text(video.read_text().replace("pts_time:NOPTS", "pts_time:0"))
+        result = analyze(directory, 8, 48000, False, viewer="ffmpeg")
+        self.assertEqual(result["video_frames"], 180)
+        self.assertEqual(result["audio_minus_video"]["median_ms"], 20)
+        self.assertEqual(result["clock_samples"], 0)
+        lines = video.read_text().splitlines()
+        lines[4] = "frame:2 pts:0 pts_time:0"
+        video.write_text("\n".join(lines) + "\n")
+        with self.assertRaisesRegex(ValueError, "timestamp gap at video.log frame 2"):
+            analyze(directory, 8, 48000, False, viewer="ffmpeg")
+
     def test_delayed_content_with_perfect_frame_timestamps_fails(self):
         with self.assertRaisesRegex(ValueError, "offset"):
             analyze(self.fixture(delay=0.2), 8, 48000, False)

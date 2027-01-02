@@ -40,7 +40,7 @@ To test sound and video together without a display or speakers, run the [audio p
 python3 -B experiments/phase9/playback.py "$(mktemp -d)/audio"
 ```
 
-Look for `'video_frames': 420` and `'pairs': 13`. FFplay decodes both tracks. The test compares the timestamps of a white flash and a tone every second.
+Look for `'video_frames': 420` and `'pairs': 13`. FFplay decodes both tracks. The test compares the timestamps of a white flash and a tone every second. To check decoding without virtual output devices, add `--viewer ffmpeg`. This is the [macOS CI setup](docs/benchmarks/phase-9.md#ci-viewers).
 
 To try two publishers on the same port without a display, run this after the build.
 

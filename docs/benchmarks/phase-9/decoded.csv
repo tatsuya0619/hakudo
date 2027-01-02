@@ -1,0 +1,13 @@
+trial,viewer,tls,rate_hz,channels,audio_first,packet_size,video_frames,audio_frames,viewer_rtcp,pairs,max_abs_ms,drift_ms
+ffmpeg-1-rtsp,ffmpeg,False,48000,2,False,,420,657,30,13,0.038,0.0035
+ffmpeg-1-tls,ffmpeg,True,44100,1,True,300,420,613,30,13,0.032,0.0075
+ffmpeg-2-rtsp,ffmpeg,False,48000,2,False,,420,657,30,13,0.022,0.009
+ffmpeg-2-tls,ffmpeg,True,44100,1,True,300,420,613,30,13,0.032,0.0065
+ffmpeg-3-rtsp,ffmpeg,False,48000,2,False,,420,657,30,13,0.037,0.003
+ffmpeg-3-tls,ffmpeg,True,44100,1,True,300,420,613,30,13,0.062,0.0405
+ffplay-1-rtsp,ffplay,False,48000,2,False,,420,657,30,13,0.036,-0.003
+ffplay-1-tls,ffplay,True,44100,1,True,300,420,613,30,13,0.047,0.0125
+mono-480,ffplay,True,48000,1,False,,420,686,30,13,0.035,0.004
+mono-480-ffmpeg,ffmpeg,False,48000,1,True,300,420,659,30,13,0.052,-0.007
+stereo-441,ffplay,False,44100,2,True,300,420,598,30,13,0.049,0.0185
+stereo-441-ffmpeg,ffmpeg,True,44100,2,False,,420,609,30,13,0.036,0.0

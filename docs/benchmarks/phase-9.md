@@ -20,7 +20,7 @@ The [server at `153cde8`](https://github.com/tatsuya0619/hakudo/commit/153cde850
 
 ## Reproduce
 
-Run these commands from the repository root in the development shell. Each test needs a fresh output directory. The RTSPS test issues temporary credentials and removes them at exit. CI runs the two 16-second playback commands and a short recovery check. To repeat the macOS CI settings, add `--sync video` to both short playback commands. The short results recorded below use the default audio clock.
+Run these commands from the repository root in the development shell. Each test needs a fresh output directory. The RTSPS test issues temporary credentials and removes them at exit. CI runs the two 16-second playback commands and a short recovery check. To repeat the [macOS CI settings](#ci-viewers), add `--viewer ffmpeg` to both short playback commands. The short results recorded below use FFplay with the default audio clock.
 
 ```sh
 ./scripts/check
@@ -89,7 +89,15 @@ We used the [same encoder, filters and dummy devices](../../experiments/phase9/p
 
 The slowdown can occur in the local player with dummy output alone. These measurements do not isolate a particular SDL component or predict playback speed with a real audio device. We tested both choices separately on the long stream.
 
-The [first macOS CI run](https://github.com/tatsuya0619/hakudo/actions/runs/53286726433/job/165021763553) timed out during the short RTSP test. The original exception did not distinguish a stuck publisher from a player still draining. It cannot establish the cause on that runner. Based on the local controls, macOS CI now uses the video clock for these dummy outputs. Linux CI still uses the default audio clock. Both use the same deadlines and decoded frame and marker checks. A timeout now identifies the process and, for FFplay, includes the relay counts and the last available playback clock and queue sizes.
+### CI viewers
+
+The [first macOS CI run](https://github.com/tatsuya0619/hakudo/actions/runs/53286726433/job/165021763553) timed out during the 16-second RTSP test. In [another run with the video clock](https://github.com/tatsuya0619/hakudo/actions/runs/53288443856/job/165027129291), Hakudo counted all 480 pictures and 738 AAC units. FFplay still had not exited ten seconds after the publisher finished. Its last clock read 15.44 s and the compressed queues both displayed 0 KB. These readings do not establish that all frames decoded. We excluded both attempts. We could not reproduce this short playback timeout on the physical Mac mini.
+
+macOS CI now uses FFmpeg as the viewer for the two audio checks. It keeps the source timeline with `-copyts`, passes frames through the same filters and discards decoded output with `-f null`. This checks live relay delivery and decoding without a playback device. It cannot test FFplay shutdown or measure the difference between playback clocks. Linux CI still uses FFplay. All three platforms use FFplay for video-only checks.
+
+Both viewers must finish within the same deadline and pass the same frame count, audio continuity, offset and drift checks. On these inputs FFmpeg can write zero for the missing timestamp on the joining IDR where FFplay reports `NOPTS`. We still check the first picture and start the interval checks at the first usable timestamp. The [negative controls](../../experiments/phase9/test_playback.py) catch a zero timestamp later in the clip.
+
+We ran [12 short checks](phase-9/decoded.csv) on the Mac mini using both viewers. Each decoded all four sample rate and channel combinations. All 12 checked 420 video frames and 13 interior flash and tone pairs. The largest absolute offset was 0.062 ms. In the CSV an empty packet size means the FFmpeg default. To reproduce a row, set `--viewer` and `--rate`, add `--mono` for one channel, `--reverse` for audio first, `--tls` for RTSPS and `--packet-size 300` where shown.
 
 ## Startup and audio packet count
 

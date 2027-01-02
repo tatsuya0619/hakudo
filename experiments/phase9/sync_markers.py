@@ -1,4 +1,4 @@
-"""Measure decoded flash and beep times on FFplay's common presentation timeline."""
+"""Measure decoded flash and beep times on a common presentation timeline."""
 
 import json
 import math
@@ -21,7 +21,7 @@ AUDIO = (
 )
 
 
-def frames(path, period):
+def frames(path, period, *, zero_at_join=False):
     """Read frame metadata and reject missing frames even between markers."""
     n, pts, tags = -1, None, {}
     with path.open() as stream:
@@ -34,8 +34,9 @@ def frames(path, period):
                 if int(number.removeprefix("frame:")) != n:
                     raise ValueError(f"unexpected {path.name} frame number at {n}")
                 raw = timestamp.removeprefix("pts_time:")
-                # FFplay can assign NOPTS to the first decoded IDR.
-                current = None if n == 0 and raw == "NOPTS" else float(raw)
+                # At the join FFmpeg can report zero for the IDR that FFplay marks NOPTS.
+                boundary = raw == "NOPTS" or (zero_at_join and raw == "0")
+                current = None if n == 0 and boundary else float(raw)
                 if current is not None and not math.isfinite(current):
                     raise ValueError(f"invalid timestamp at {path.name} frame {n}")
                 if pts is not None and abs(current - pts - period) > 0.005:
@@ -94,10 +95,10 @@ def summarize_offsets(offsets, *, save=None):
     }
 
 
-def analyze(directory, duration, rate, mono):
+def analyze(directory, duration, rate, mono, *, viewer="ffplay"):
     video, audio = 0, 0
     flashes, beeps = [], []
-    for n, pts, tags in frames(directory / "video.log", 1 / FPS):
+    for n, pts, tags in frames(directory / "video.log", 1 / FPS, zero_at_join=viewer == "ffmpeg"):
         if (tags["lavfi.signalstats.YAVG"] > 128) != (n % FPS == 0):
             raise ValueError(f"unexpected flash pattern at frame {n}")
         if n and n % FPS == 0:
@@ -117,9 +118,9 @@ def analyze(directory, duration, rate, mono):
         raise ValueError(f"unexpected decoded audio frame count: {audio}")
 
     layout = "mono" if mono else "stereo"
-    log = (directory / "ffplay.log").read_text(errors="replace")
+    log = (directory / f"{viewer}.log").read_text(errors="replace")
     if "Video: h264" not in log or f"Audio: aac (LC), {rate} Hz, {layout}" not in log:
-        raise ValueError("unexpected FFplay streams")
+        raise ValueError(f"unexpected {viewer} streams")
     clocks = sorted(abs(float(v)) for v in re.findall(r"A-V:\s*([-+]?\d+\.\d+)", log))
     return {
         "video_frames": video,

@@ -1,4 +1,4 @@
-"""Join a live H.264 + AAC publication and measure FFplay's decoded A/V sync."""
+"""Join a live H.264 + AAC publication and measure decoded A/V sync."""
 
 import argparse
 import json
@@ -49,10 +49,21 @@ def player(sync):
     ]
 
 
+def viewer_command(args, keys, url):
+    transport = ["-rtsp_transport", "tcp", *client_args(keys, "viewer")]
+    if args.viewer == "ffplay":
+        return [*player(args.sync), *transport, url]
+    return [
+        "ffmpeg", "-hide_banner", "-nostats", "-copyts", "-threads", "1", *transport,
+        "-i", url, "-map", "0:v", "-map", "0:a", "-vf", VIDEO, "-af", AUDIO,
+        "-fps_mode", "passthrough", "-f", "null", "-",
+    ]
+
+
 @contextmanager
-def client(directory, command, stdout=subprocess.DEVNULL):
+def client(directory, command, stdout=subprocess.DEVNULL, *, log_name=None):
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIODRIVER="dummy")
-    with (directory / f"{command[0]}.log").open("wb") as log:
+    with (directory / (log_name or f"{command[0]}.log")).open("wb") as log:
         proc = subprocess.Popen(
             command, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=log,
         )
@@ -64,8 +75,8 @@ def client(directory, command, stdout=subprocess.DEVNULL):
                 proc.wait()
 
 
-def playback_progress(directory):
-    log = (directory / "ffplay.log").read_text(errors="replace")
+def playback_progress(directory, viewer="ffplay"):
+    log = (directory / f"{viewer}.log").read_text(errors="replace")
     clocks = re.findall(
         r"[-+]?\d+\.\d+ A-V:\s*[-+]?\d+\.\d+ fd=\s*\d+ aq=\s*\d+KB vq=\s*\d+KB", log
     )
@@ -86,16 +97,16 @@ def play(args, keys, url):
         *(["-pkt_size", str(args.packet_size)] if args.packet_size else []),
         *client_args(keys, "publisher"), url,
     ]
-    view = [*player(args.sync), "-rtsp_transport", "tcp", *client_args(keys, "viewer"), url]
+    view = viewer_command(args, keys, url)
     started = time.monotonic()
-    with progress.open("wb") as output, client(directory, publish, output) as source:
+    with progress.open("wb") as output, client(directory, publish, output, log_name="publisher.log") as source:
         until = time.monotonic() + 10
         while source.poll() is None and time.monotonic() < until:
             if re.search(rb"(?m)^frame=[1-9]\d+", progress.read_bytes()):
                 break
             time.sleep(0.01)
         else:
-            raise RuntimeError("FFmpeg did not start the first GOP, see ffmpeg.log")
+            raise RuntimeError("FFmpeg did not start the first GOP, see publisher.log")
         joined = time.monotonic()
         with client(directory, view) as viewer:
             until = time.monotonic() + args.duration + 15
@@ -103,20 +114,21 @@ def play(args, keys, url):
                 time.sleep(0.05)
             try:
                 if source.wait(timeout=2):
-                    raise RuntimeError("publisher failed, see ffmpeg.log")
+                    raise RuntimeError("publisher failed, see publisher.log")
             except subprocess.TimeoutExpired:
-                raise RuntimeError("FFmpeg timed out, see progress.log and ffmpeg.log") from None
+                raise RuntimeError("publisher timed out, see progress.log and publisher.log") from None
             finished = time.monotonic()
             try:
                 if viewer.wait(timeout=max(10, args.duration * 0.06)):
-                    raise RuntimeError("viewer failed, see ffplay.log")
+                    raise RuntimeError(f"viewer failed, see {args.viewer}.log")
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError(
-                    f"FFplay did not finish within {exc.timeout:g} s of FFmpeg exit "
-                    f"with the {args.sync} clock, {playback_progress(directory)}"
+                    f"{args.viewer} did not finish within {exc.timeout:g} s of publisher exit, "
+                    f"{playback_progress(directory, args.viewer)}"
                 ) from None
             drained = time.monotonic()
     return {
+        "viewer": args.viewer,
         "master_clock": args.sync,
         "publisher_runtime_s": round(finished - started, 3),
         "player_start_s": round(joined - started, 3),
@@ -172,7 +184,7 @@ def trial(args, keys):
         "rtcp_ms": rtcp_ms,
         **timing,
         **check_session(args.output, args.duration, rtcp_ms),
-        **analyze(args.output, args.duration, args.rate, args.mono),
+        **analyze(args.output, args.duration, args.rate, args.mono, viewer=args.viewer),
     }
 
 
@@ -185,10 +197,16 @@ def main():
     parser.add_argument("--reverse", action="store_true", help="publish the audio track first")
     parser.add_argument("--rate", type=int, default=48000, choices=(44100, 48000))
     parser.add_argument("--mono", action="store_true")
-    parser.add_argument("--sync", choices=("audio", "video"), default="audio", help="FFplay master clock")
+    parser.add_argument("--viewer", choices=("ffplay", "ffmpeg"), default="ffplay",
+                        help="play with dummy devices or decode to a null sink with FFmpeg")
+    parser.add_argument("--sync", choices=("audio", "video"), help="FFplay master clock (default audio)")
     parser.add_argument("--packet-size", type=int, help="override FFmpeg's default RTP packet size")
     parser.add_argument("--no-mux-delay", action="store_true", help="publish with FFmpeg -muxdelay 0")
     args = parser.parse_args()
+    if args.viewer == "ffplay":
+        args.sync = args.sync or "audio"
+    elif args.sync:
+        parser.error("--sync applies only to the FFplay viewer")
     if args.duration < 8:
         parser.error("use at least 8 seconds for five complete interior events")
     if args.packet_size is not None and not 1 <= args.packet_size <= 1472:

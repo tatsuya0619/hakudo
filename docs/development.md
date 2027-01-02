@@ -10,7 +10,7 @@ Test the [server](../server/) on a trusted machine that only you use. The defaul
 | --- | --- | --- |
 | Implementation and tests | Blood and its built-in test runner | Pinned to 0.0.30. [Set up and check the version](#install-blood-manually). |
 | Builds and functional tests | Apple Silicon Mac, Ubuntu 24.04 on x86_64 and arm64 | Use the [Nix development shell](#set-up-the-development-environment-with-nix). |
-| Publishing and playback | FFmpeg as publisher, FFplay as viewer | We tested H.264 with and without AAC over RTSP and RTSPS using FFmpeg and FFplay 9.0.2. |
+| Publishing and playback | FFmpeg as publisher, FFplay or FFmpeg as viewer | We tested H.264 with and without AAC over RTSP and RTSPS using FFmpeg and FFplay 9.0.2. |
 | Performance comparison | MediaMTX | We [measured the baseline](benchmarks/phase-2.md) with v1.23.0. |
 | Load generation and measurements | Go 1.27.4 and Python 3.10 or later | Standard libraries only. Process measurements require macOS. |
 
@@ -164,7 +164,7 @@ The [build script](../scripts/build) verifies the CPU and executable format with
 
 ## Verify playback without a display
 
-After building with `./scripts/check`, run this in the same development shell from the repository root. Choose an output directory that does not yet exist. The commands select the [same FFplay clock as CI](benchmarks/phase-9.md#local-file-control) for dummy audio output.
+After building with `./scripts/check`, run this in the same development shell from the repository root. Choose an output directory that does not yet exist. These commands use the [same clients as CI](benchmarks/phase-9.md#ci-viewers).
 
 ```sh
 work=$(mktemp -d)
@@ -174,10 +174,10 @@ python3 -B experiments/phase3/multistream.py "$work/multiple" --binary server/ha
   --references "$work/playback/result.json" "$work/defaults/result.json"
 python3 -B experiments/phase8/playback.py "$work/protected" --binary server/hakudo \
   --reference "$work/defaults/result.json"
-clock=audio
-if [ "$(uname -s)" = Darwin ]; then clock=video; fi
-python3 -B experiments/phase9/playback.py "$work/audio" --sync "$clock"
-python3 -B experiments/phase9/playback.py "$work/audio-tls" --sync "$clock" \
+viewer=ffplay
+if [ "$(uname -s)" = Darwin ]; then viewer=ffmpeg; fi
+python3 -B experiments/phase9/playback.py "$work/audio" --viewer "$viewer"
+python3 -B experiments/phase9/playback.py "$work/audio-tls" --viewer "$viewer" \
   --tls --reverse --rate 44100 --mono --packet-size 300
 python3 -B experiments/phase9/recovery.py "$work/audio-recovery"
 ```
@@ -190,9 +190,9 @@ The [simultaneous test](../experiments/phase3/multistream.py) runs the two profi
 
 The [protected test](../experiments/phase8/playback.py) uses a separate client identity for each role and checks 180 ordered frames against the default FFmpeg reference. Omit `--reference` to generate its reference directly.
 
-The two Phase 9 playback commands publish a flash and a tone each second. A single FFplay viewer joins after publication starts. The first run uses 48 kHz stereo. The protected run publishes 44.1 kHz mono first and uses 300-byte RTP packets to exercise fragmentation. Each run lasts 16 seconds and checks all 420 video frames after the join, AAC continuity, and 13 interior flash and tone pairs. The [recovery test](../experiments/phase9/recovery.py) omits one AAC and one video packet, then checks decoding before and after reconnecting. See the [measurement record](benchmarks/phase-9.md) for the thresholds and separate 30-minute runs.
+The two Phase 9 playback commands publish a flash and a tone each second. One viewer joins after publication starts. Linux CI uses FFplay with dummy outputs. macOS CI uses FFmpeg to decode both tracks to a null sink. To run FFplay on a physical Mac, omit the `--viewer` option. The first run uses 48 kHz stereo. The protected run publishes 44.1 kHz mono first and uses 300-byte RTP packets to exercise fragmentation. Each run lasts 16 seconds and checks all 420 video frames after the join, AAC continuity, and 13 interior flash and tone pairs. The [recovery test](../experiments/phase9/recovery.py) omits one AAC and one video packet, then checks decoding before and after reconnecting. See the [measurement record](benchmarks/phase-9.md) for the thresholds and separate 30-minute runs.
 
-On success, look for `result.json` in each output directory. Each directory has its own `server.log`. For plaintext single-stream tests, inspect `ffmpeg.log`, `first/ffplay.log` and `second/ffplay.log`. The protected run writes `$work/protected/ffmpeg.log` and `$work/protected/ffplay.log`. The simultaneous test keeps FFmpeg and FFplay logs together under `live/` and `floor/camera-2/`.
+On success, look for `result.json` in each output directory. Each directory has its own `server.log`. The Phase 9 playback runs also write `publisher.log`, `ffplay.log` or `ffmpeg.log` for the viewer, `video.log`, `audio.log` and `offsets-us.json`. For plaintext single-stream tests, inspect `ffmpeg.log`, `first/ffplay.log` and `second/ffplay.log`. The protected run writes `$work/protected/ffmpeg.log` and `$work/protected/ffplay.log`. The simultaneous test keeps FFmpeg and FFplay logs together under `live/` and `floor/camera-2/`.
 
 ## Check stability and recovery
 
