@@ -10,17 +10,16 @@ We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distr
 
 ## Next steps
 
-We [published the source](release.md#source-publication) on 2027-01-02 JST. The [current relay](relay.md) handles one H.264 stream per process on the local machine. The order below is agreed. Each phase starts with its own plan and ends with a review of the evidence before we start the next one.
+We [published the source](release.md#source-publication) on 2027-01-02 JST. We completed the [Phase 6 compatibility checks](benchmarks/phase-6.md). The [current relay](relay.md) handles independent local streams with one H.264 track per path. The order below is agreed. Each phase starts with its own plan and ends with a review of the evidence before we start the next one.
 
 | Phase | What changes | What to verify before moving on |
 | --- | --- | --- |
-| [6. H.264 compatibility and diagnostics](phases/06-h264-compatibility.md) | Keep one video track. Handle B-frames, FFmpeg's default packet size and dynamic RTP payload types. Explain rejected input in the server log. | Match direct decoding with both the original and new publishing settings. Check loss recovery, input limits, rejection reasons and the cost of forwarding. |
-| 7. Multiple streams | Serve independent paths in one process. Keep publisher ownership, viewers and queues separate per path. Design the path and session model so a stream can later carry multiple tracks. | Stop one publisher, stall one viewer and exhaust one path's budget without interrupting other paths. Compare the two workloads below and review how to share process memory. |
+| [7. Multiple streams](phases/07-multiple-streams.md) | Serve independent paths in one process. Keep publisher ownership, viewers and queues separate per path. Design the path and session model so a stream can later carry multiple tracks. | Stop one publisher, stall one viewer and exhaust one path's budget without interrupting other paths. Compare the two workloads below and review how to share process memory. |
 | 8. LAN access, authentication and monitoring | Keep loopback as the default. Define who may publish and watch each path, how to protect credentials and traffic, and which per-path counters to expose. | Review access control and transport security before enabling off-host use. Test allowed and denied clients and check that operators can identify a stalled path without sensitive log data. |
 | 9. Audio | Relay audio alongside H.264. Start with AAC and evaluate Opus. Give each track its own RTP and RTCP state. | Test audio and video together on join, after loss and on reconnect. Measure synchronization and drift over a long run. Keep video-only playback working. |
 | 10. RTSP pull and H.265 | Let Hakudo connect to an upstream RTSP source. Evaluate H.265 forwarding separately from the new source mode. | Test upstream loss and reconnect, then verify H.265 decoding and H.264 compatibility independently. Reassess scope and operating limits. |
 
-For Phase 7, compare one stream with 1,000 viewers against 100 streams with 10 viewers each. Including publishers, these need 1,001 and 1,100 connections. Use the same [connection and memory limits](development.md#set-connection-and-memory-limits) for both runs. Set `--max-connections` to at least 1,100 and check the file descriptor limit first.
+The [Phase 7 comparison](benchmarks/phase-7.md) uses one stream with 1,000 viewers and 100 streams with 10 viewers each. Including publishers, these need 1,001 and 1,100 connections. Both runs use [the same limits](development.md#set-connection-and-memory-limits) of 1,100 connections, 32 MiB per path and 128 MiB for the process. Review [path ownership and admission](decisions/0016-multiple-streams.md) before Phase 8.
 
 **Binary distribution remains on hold.** The owner decides separately whether to release v0.1.0 after reviewing platforms, practical use and [distribution requirements](release.md#decisions-before-distribution).
 
@@ -36,6 +35,7 @@ The phase plans explain the work and the decisions behind the current scope.
 | [3. MVP](phases/03-mvp.md) | Test video forwarding and failure handling. | Does the relay work correctly, and can we compare the servers under the same conditions? |
 | [4. Comparison and optimization](phases/04-optimization.md) | Compare Hakudo with MediaMTX and measure each change. Try keeping slow viewers connected and resuming at the next IDR frame. | Which use cases should we prioritize? Decide whether to continue, redesign, test further, or stop. |
 | [5. Stability and quality](phases/05-release.md) | Test long runs and distribution under the [agreed loads and tolerances](decisions/0008-phase-5-scope.md). Write instructions for first-time users. | Which source files should we publish? Decide on v0.1.0 separately. |
+| [6. H.264 compatibility and diagnostics](phases/06-h264-compatibility.md) | Check B-frames, default FFmpeg packet sizes and dynamic RTP payload types. Explain rejected input in the server log. | Keep one H.264 track per publisher and [use the validated defaults](decisions/0015-h264-compatibility.md). |
 
 ## How to read a phase plan
 

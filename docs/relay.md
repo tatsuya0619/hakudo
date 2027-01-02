@@ -2,15 +2,21 @@
 
 [Start and watch a stream](development.md#publish-and-watch-a-stream) · [Recovery](recovery.md) · [Scope decision](decisions/0006-mvp-scope.md) · [Functional checks](benchmarks/phase-3.md) · [Performance comparison](benchmarks/phase-4.md)
 
-Hakudo forwards H.264 video from 1 FFmpeg publisher on `/live` to multiple viewers on the same machine. It binds to IPv4 loopback. It does not support audio, other paths, authentication, encryption, recording, or UDP.
+Hakudo relays multiple H.264 streams on one IPv4 loopback listener. Each path has one publisher and can have many viewers. All connections use RTSP over TCP. Audio, authentication, encryption, recording and UDP remain outside the supported scope.
 
-To relay two independent streams on one machine, start a separate process for each. For example, run `./server/hakudo --port 8554` and `./server/hakudo --port 8555` in separate terminals. Use `/live` on the matching port for each publisher and its viewers. Each process has its own connection limit and memory budget.
+## Stream names
+
+Use the same URL to publish and watch, for example `rtsp://127.0.0.1:8554/live`. A second publisher can use [`/floor/camera-2` on the same port](../README.md#add-a-second-stream). There is no path configuration file.
+
+- After the initial slash, use 1 to 128 ASCII characters including internal slashes. Each segment may contain letters, digits, `.`, `_` and `-`. Empty segments, `.` and `..` as whole segments, percent escapes, fragments and query strings are invalid.
+- Names are case-sensitive. One trailing slash on the stream URL is optional. `/live`, `/Live` and `/live/main` identify three different streams. The suffixes `/streamid=0` and `/trackID=0` select a track during `SETUP`.
+- A successful `ANNOUNCE` or `DESCRIBE` binds that connection to one [path and publication](decisions/0016-multiple-streams.md). To switch streams, open another connection. When a publisher leaves, old viewers can finish queued data. They must reconnect to see a replacement, even on the same path.
 
 ## Publishing and viewing
 
 | Stage | Publisher | Viewer |
 | --- | --- | --- |
-| Prepare | The relay checks the SDP on `ANNOUNCE` and reserves the path. A second publisher gets `455`. | Once publishing starts, `DESCRIBE` returns the viewer SDP. Before that, it returns `404`. |
+| Prepare | The relay checks the SDP on `ANNOUNCE` and reserves the path. A second publisher on that path gets `455`. | Once publishing starts, `DESCRIBE` returns the viewer SDP. Before that, it returns `404`. |
 | Connect | Send `SETUP /live/streamid=0` with `mode=record`. | Receive the output SSRC in the response to `SETUP /live/trackID=0`. |
 | Start | `RECORD` makes the stream available. | The relay responds to `PLAY` and starts sending at the next complete IDR frame. It omits `RTP-Info` because the sequence number and timestamp are still unknown. |
 | Continue | RTP refreshes the publisher's inactivity deadline. | `OPTIONS`, an empty `GET_PARAMETER`, and RTCP keep the session alive. |
@@ -18,7 +24,7 @@ To relay two independent streams on one machine, start a separate process for ea
 
 The [receive path](../server/framing.blood) separates RTSP headers, the body of the size given by `Content-Length`, and interleaved blocks that start with `$`. The relay parses the [request](../server/rtsp.blood) and [transport](../server/transport.blood). At each [state transition](../server/control.blood), it checks that CSeq increases and validates the Session, request order, and path. Each connection negotiates `RTP/AVP/TCP;unicast` and adjacent RTP and RTCP channels. Publisher and viewer channel numbers can differ.
 
-The relay returns `400` for malformed requests, `415` for unsupported SDP, `454` for a Session mismatch, and `455` for an invalid state. It returns `461` for unsupported transport, `501` for an unsupported method, and `505` for a version mismatch. It echoes CSeq if it can parse a unique value, then closes the connection after an error response. Unnegotiated channels, oversized blocks, and invalid RTP or RTCP also close the affected connection.
+The relay returns `400` for malformed requests, `404` for invalid or mismatched paths, `415` for unsupported SDP, `454` for a Session mismatch, and `455` for an invalid state. It returns `461` for unsupported transport, `501` for an unsupported method, `503` when path admission fails, and `505` for a version mismatch. It echoes CSeq if it can parse a unique value, then closes the connection after an error response. Unnegotiated channels, oversized blocks, and invalid RTP or RTCP also close the affected connection.
 
 ## Input diagnostics
 
@@ -55,9 +61,9 @@ The relay terminates [RTCP](../server/rtcp.blood) on each connection. By default
 
 ## Connection lifetime and budgets
 
-[Startup](../server/main.blood) sets up the listener and signal handling. The [event loop](../server/relay.blood) owns the connections and stream. The [connection handler](../server/peer.blood) waits for socket readiness and checks deadlines on every pass. Each notification carries a connection number that stays unique even when the OS reuses a file descriptor (FD).
+[Startup](../server/main.blood) sets up the listener and signal handling. The [event loop](../server/relay.blood) owns the connections and the [path table](../server/paths.blood). The [connection handler](../server/peer.blood) waits for socket readiness and checks deadlines on every pass. Each notification carries a connection number that stays unique even when the OS reuses a file descriptor (FD).
 
-A pass allows up to 16 accepts, 16 receive operations per connection, and 64 send operations per connection. After writing 64 KiB, the relay defers the next write to the next pass. It splits delivery at viewer boundaries, aiming for 1,024 items per batch. Delivery must finish before the next frame starts.
+A pass allows up to 16 accepts, 16 receive operations per connection, and 64 send operations per connection. After writing 64 KiB, the relay defers the next write to the next pass. After offering at least 1,024 packets across paths, it defers remaining viewers to another pass, starting with the first deferred viewer. The relay reads the next frame on a path once it has offered the current frame to all eligible viewers. It can do so while their queues still hold unsent data. Other paths can progress independently.
 
 [Rationale for limits](decisions/0006-mvp-scope.md#initial-limits-for-testing) · [Connection and budget examples](development.md#set-connection-and-memory-limits) · [Settings](../server/limits.blood) · [Budget calculations](../server/budget.blood)
 
@@ -66,13 +72,19 @@ A pass allows up to 16 accepts, 16 receive operations per connection, and 64 sen
 | Input | Headers up to 16 KiB, SDP 64 KiB, RTP 1,472 B, and RTCP 4 KiB. Packet limits exclude the 4-byte interleaved header. Every frame, including a non-IDR frame, has a limit of 128 KiB including interleaved headers. |
 | Time | 5 seconds for partial input, 10 seconds of publisher inactivity, and 60 seconds for a viewer session. The IDR wait lasts 3 seconds from the first input after `PLAY`. |
 | Send queue | 128 items, 128 KiB, and 250 ms. A partially sent block counts at its full size. By default, the relay closes any connection that cannot stay within all limits. |
-| Stream | 32 MiB for per-connection send slots and shared bodies. Admission keeps enough space for the largest frame seen so far. If input needs more space, the relay first releases viewers holding old RTP, then connections still in setup, retrying allocation. If that fails, the stream ends. |
-| Total | 64 MiB including the stream budget and connection state array. If the relay cannot reserve receive buffers or send slots, it rejects the new connection. |
-| Connections | The default of 1,024 includes the publisher, viewers, and connections in setup. Adjust it with `--max-connections`. The effective cap is the smaller of the requested value and the soft FD limit minus 16. |
+| Per path | `--stream-bytes` defaults to 32 MiB for the source, bound send slots and shared RTP bodies. Old viewers draining on a reused path still count. |
+| Process | `--process-bytes` defaults to 64 MiB for all paths, connection state, pending clients, input, control traffic and fixed reservations. |
+| Connections | The default of 1,024 includes all publishers, viewers and connections in setup. The effective cap is the smaller of `--max-connections` and the soft FD limit minus 16. |
 
-On the tested arm64 build, startup reserves **3,110,608 B** when all 1,024 default slots are available. This covers 2 MiB for control and shutdown, 408 B × 1,024 for connection state, and 595,664 B for the stream. The stream portion includes 7,710 packet slots of 24 B each, 64 KiB for batching, 263,168 B for video settings and SDP, and 81,920 B for partial publisher input.
+### How the reservations work
 
-With the [connection limit](decisions/0009-connection-limits.md) set to 10,000, the same build reserves **6,772,816 B** at startup. The connection state array grows, and even unused slots count toward the budget. Accepting a connection also allocates 128 send slots of 48 B and an initial 2 KiB receive buffer. When a long request or other input requires a larger buffer, both old and new capacities count during replacement. Each shared body counts once at its capacity plus 40 B of overhead. The budget recovers that amount when the last reference goes away.
+On the tested Apple Silicon build, startup reserves **3,149,776 B** with all 1,024 default connections available. This covers 2 MiB for control and shutdown, 1,024 connection slots of 416 B, 64 path slots of 480 B and one source of 595,920 B. Increasing `--max-connections` to 10,000 with enough FDs and the same budgets raises startup to **6,881,872 B**. More connection slots leave room for fewer sources, so this configuration reserves 60 path slots. The `path_slots` field is an upper bound. The process also needs memory for connections and frames.
+
+1. **Accept.** Reserve 128 send slots of 48 B, 2 KiB of initial input and 1 KiB for control per connection by default. Charge larger responses separately for any excess. Count both old and new input buffers during growth. If admission fails here, the socket closes with `event=refused`.
+2. **Bind.** Count the queue against the chosen path as well. Keep room there for the largest frame observed so far, with at least one 14-byte RTP packet plus overhead. If admission fails here, check `event=closed` for `status=503` and `stream_limit` or `process_limit`.
+3. **Activate a path.** A source covers packet slots, batch storage, video settings, SDP, publisher input and the path name. Each additional path reserves another source. Each path also reserves process space for one frame of shared RTP bodies, up to 408,632 B with default limits. The reservation includes 40 B per packet and cannot exceed the path allowance left after the source and publisher queue.
+4. **Forward.** Each shared body counts once on the path until the last reference goes away. Only the amount above the frame reservation costs extra process space. If a larger frame or retained data causes pressure, release the viewer holding the oldest RTP on that path, then try again. If necessary, release viewers preparing to play there. If the data still cannot fit, end that publisher.
+5. **Release.** Return the queue charge when the connection closes. Release the path when the last member leaves. Keep the initial source reservation until the process stops.
 
 Blood 0.0.26 can allocate more slots than requested in `Vec.with_capacity`. At startup, the relay checks the capacity of an empty array of the same type. It enforces the configured count and charges actual capacity to the budget. This accounting covers application reservations and allocations. It excludes allocator padding, stacks, and OS socket buffers. We measure RSS separately.
 
@@ -89,9 +101,10 @@ Free space is an estimate. A write can still be partial when the estimate looks 
 
 ## Read the logs
 
-The relay writes one [event](../server/events.blood) per line to stdout. The `token` field identifies a connection and `gen` identifies the publisher connection. In `ready`, `port` is the listen port. In `accepted` and `closed`, it is the client's source port. The relay omits Session values.
+The relay writes one [event](../server/events.blood) per line to stdout. The `token` field identifies a connection and `gen` identifies the publisher connection. In `ready`, `port` is the listen port. In `accepted` and `closed`, it is the client's source port. Match `gen` across publishers, viewers and `source_end` events. The relay omits stream names and Session values.
 
 - In `closed`, check `reason` and `status` for the close reason and last RTSP response. The fields `peak_n`, `peak_bytes`, and `peak_ns` record the highest item count, byte count, and age of the oldest queued item. The `pending` field counts unsent items at close. The `tx` field counts bytes passed to the OS. Check the receiver for bytes actually delivered.
 - The `skipped` count includes frames omitted for a slow viewer and non-IDR frames skipped during recovery. The `resumes` count records complete recovery IDR frames handed to the OS. [Recovery tests](benchmarks/phase-4.md#video-recovery) check actual decoding separately.
 - In `source_end`, `missing` counts missing sequence numbers, `duplicate` counts duplicates, `late` counts packets behind the highest sequence number, `damaged` counts packets classified as damaged, and `incomplete` counts unfinished frames discarded while buffered. Late arrivals do not reduce `missing`.
+- In `idle` and `stopped`, `peak` is the highest total reservation and `peak_stream` is the highest charge on any single path.
 - In `idle`, connections, references, bodies, and queued items drop to 0. The `bytes` and `stream` values return to their startup reservations. On SIGINT or SIGTERM the relay stops accepting connections and tries to finish writes for up to 250 ms. At `stopped` it releases fixed reservations as well. If `log_drops` is nonzero, the log cannot verify every event.

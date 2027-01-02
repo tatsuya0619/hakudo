@@ -1,0 +1,35 @@
+{
+  "binary_sha256": "bf6c98aa2df55a71e3b1656b4f85b63daa58c087f0ea762992a60da980006783",
+  "loader_sha256": "6da19c32255bbda4b6d8323c58c0b55a7f31c78981f213a2febd6fb31fad8a46",
+  "runs": [
+    {
+      "paths": 1,
+      "elapsed_ms": 19999.992375,
+      "received": 4528000,
+      "user_ms": 465.2699583333333,
+      "system_ms": 2851.4501666666665,
+      "unix_syscalls": 615983,
+      "context_switches": 3476,
+      "kernel_leaf_samples": {
+        "kevent64": 3706,
+        "writev": 699,
+        "mach_absolute_time": 16
+      }
+    },
+    {
+      "paths": 100,
+      "elapsed_ms": 20001.156875,
+      "received": 4528000,
+      "user_ms": 812.0635833333333,
+      "system_ms": 3094.5985,
+      "unix_syscalls": 1028213,
+      "context_switches": 4130,
+      "kernel_leaf_samples": {
+        "kevent64": 3552,
+        "writev": 689,
+        "__recvfrom": 106,
+        "mach_absolute_time": 15
+      }
+    }
+  ]
+}

@@ -1,12 +1,18 @@
 # Project status
 
-**Hakudo is an experimental RTSP relay.** Build it from source to share one H.264 stream with multiple viewers on the same host. See the [source publication checks](release.md#source-publication), [current limits](relay.md), and [development priorities](roadmap.md#next-steps).
+**Hakudo is an experimental RTSP relay.** Build it from source to share multiple H.264 streams with viewers on the same host. See the [source publication checks](release.md#source-publication), [current limits](relay.md), and [development priorities](roadmap.md#next-steps).
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [compares decoded video from two FFplay viewers](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
+## Phase 7
+
+[Multiple streams](phases/07-multiple-streams.md) are ready for review. [Publish a second stream](../README.md#add-a-second-stream) by changing the path on the same port. Each path supports one publisher and one H.264 track. Viewers must reconnect to watch a replacement publisher. A different path can keep playing. [ADR 0016](decisions/0016-multiple-streams.md) explains how the process shares memory and schedules delivery.
+
+In the [1,000-viewer comparison](benchmarks/phase-7.md) all packets arrived with one publisher and with 100. On the Mac mini the median peak RSS rose from 12.38 to 24.61 MiB. Pooled RTP p99 went from 12.81 to 13.01 ms. The 100-stream workload needs [higher connection and process limits](development.md#set-connection-and-memory-limits) than the defaults. We have only measured this workload in short runs.
+
 ## Phase 6
 
-[H.264 compatibility and diagnostics](phases/06-h264-compatibility.md) are ready for review. On the Mac mini, both midstream FFplay viewers matched all 180 reference frames with and without the B-frame and packet size overrides. See the [input and load checks](benchmarks/phase-6.md) and [decision record](decisions/0015-h264-compatibility.md).
+[H.264 compatibility and diagnostics](phases/06-h264-compatibility.md) landed in [PR #3](https://github.com/tatsuya0619/hakudo/pull/3). On the Mac mini, both midstream FFplay viewers matched all 180 reference frames with and without the B-frame and packet size overrides. See the [input and load checks](benchmarks/phase-6.md) and [decision record](decisions/0015-h264-compatibility.md).
 
 At [1,000 viewers](benchmarks/phase-6.md#previous-build-and-phase-6-at-1000-viewers), both builds delivered every expected RTP packet in all 20 trials on the original input. Changes in median CPU usage and p99 latency went in opposite directions between the two series.
 
@@ -32,14 +38,14 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Review Phase 6 before starting [Phase 7, multiple streams in one process](roadmap.md#next-steps). Separate path ownership and budgets from individual media tracks. Review isolation between paths before adding LAN access in Phase 8. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
+1. Review the [Phase 7 results](benchmarks/phase-7.md) and memory policy before deciding whether to start [Phase 8](roadmap.md#next-steps). Keep the listener on loopback pending a review of access rules and transport protection. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 
 ## Connection count and memory budgets
 
 - **We [removed the fixed cap](decisions/0009-connection-limits.md) and kept the default of 1,024.** The [TCP connection test](../experiments/phase3/test_relay.py) connected 1 publisher and 1,025 viewers. All viewers received RTP after the server rejected connection 1,027 and again after we replaced 1 viewer.
-- **With [10,000 connection slots](development.md#set-connection-and-memory-limits), the memory budget alone could limit admission.** We tested 2 pairs of stream and total budgets. One used 6,901,456 B and 64 MiB. The other used 12 MiB and 15,179,856 B. Both rejected connection 1,027 with `memory_limit`. We have not measured sustained performance above 1,000 viewers.
+- **With [10,000 connection slots](development.md#set-connection-and-memory-limits), the memory budget alone could limit admission.** Before Phase 7 we tested 2 pairs of stream and total budgets. One used 6,901,456 B and 64 MiB. The other used 12 MiB and 15,179,856 B. Both rejected connection 1,027 with `memory_limit`. We have not measured sustained performance above 1,000 viewers.
 
 ## Phase 4 comparisons and limitations
 

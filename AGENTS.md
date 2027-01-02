@@ -26,7 +26,7 @@ Level 3 describes how the user and the agent divide work on this project. The us
 See the [development guide](docs/development.md) for setup and commands. The [relay guide](docs/relay.md) covers the supported scope and responsibility for releasing resources. Test on `127.0.0.1` on a trusted, single-user Apple Silicon Mac or Ubuntu 24.04 machine (x86_64 or arm64). Keep the Phase 1 prototype in `experiments/phase1`.
 
 - From the repository root, run `nix develop --no-update-lock-file -c ./scripts/check` in the [same environment as CI](docs/development.md#set-up-the-development-environment-with-nix). If the tools are already in place, run `./scripts/check`. This runs the Blood, Go, and Python tests, builds the release executable, and checks real TCP connections, linked libraries, and historical results.
-- For the [CI playback test](docs/development.md#verify-playback-without-a-display), run `python3 -B experiments/phase3/playback.py "$(mktemp -d)/playback"` in the development shell after building. Run it again with a fresh output directory and `--ffmpeg-defaults` to cover B-frames and the default RTP packet size.
+- For the [CI playback test](docs/development.md#verify-playback-without-a-display), run `python3 -B experiments/phase3/playback.py "$(mktemp -d)/playback"` in the development shell after building. Run it again with a fresh output directory and `--ffmpeg-defaults` to cover B-frames and the default RTP packet size. Check both paths at once with `python3 -B experiments/phase3/multistream.py "$(mktemp -d)/multiple"`.
 - On Ubuntu, run `./scripts/build-linux-static` to produce a separate [static musl build](docs/development.md#build-a-static-linux-executable). That guide gives the output path and shows how to pass `--binary` for TCP and playback tests.
 - To check the server separately, run `blood --frozen check`, `blood --frozen lint`, and `BLOOD_THREADS=2 BLOOD_NO_VERDICT_CACHE=1 blood --frozen test --engine native --timeout 20` in `server`. Start it with `blood --frozen build --release && ./hakudo`.
 - After changing forwarding or measurement conditions, also run the [real client and load generator checks](docs/development.md#check-real-clients-and-the-load-generator-on-a-mac-mini) and compare them with the [Phase 3 results](docs/benchmarks/phase-3.md).
@@ -36,6 +36,8 @@ Recompute the main Phase 2 results with `python3 experiments/phase2/report.py do
 Recompute the main Phase 4 results with `python3 -B experiments/phase4/results.py docs/benchmarks/phase-4/main` from the root. Measure how much data slow or stalled viewers receive separately from the decoding test that checks whether video returns. See the [comparison procedure](docs/benchmarks/phase-4-method.md) and [performance targets](docs/decisions/0007-performance-targets.md).
 
 Reassess the saved Phase 5 stability results with `python3 -B experiments/phase5/criteria.py`. See [how to repeat the tests](docs/benchmarks/phase-5-method.md) and the [distribution checklist](docs/release.md). Use short runs for functional checks only. Exclude them from the endurance verdict.
+
+Check the [Phase 7 workload](docs/benchmarks/phase-7.md) with `python3 -B experiments/phase7/results.py docs/benchmarks/phase-7`. Review path ownership, retained data from previous publishers and both budgets when changing admission or forwarding.
 
 ## Starting a phase
 

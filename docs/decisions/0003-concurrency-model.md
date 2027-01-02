@@ -2,6 +2,8 @@
 
 **Accepted on 2026-12-30 JST** · [Process model](0002-process-model.md)
 
+[ADR 0016](0016-multiple-streams.md) describes how the event loop shares delivery work across paths.
+
 ## Context
 
 When a TCP peer stops reading or a write completes only in part, waiting for one viewer can stall other viewers and RTSP requests. The relay must choose work that can proceed while preserving order on each connection.

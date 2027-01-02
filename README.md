@@ -1,6 +1,6 @@
 # Hakudo
 
-Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). Each process accepts one live H.264 stream on `/live` and forwards it to multiple viewers over TCP without re-encoding. We measure how memory use and tail latency change as viewers join.
+Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live H.264 streams over TCP without re-encoding. Use a different path for each publisher. Viewers choose a stream by opening its URL.
 
 **Use test video on a trusted, single-user machine.** Hakudo listens only on `127.0.0.1` and has no authentication or encryption. Other processes on the same host can publish and watch. Audio, recording, UDP, and LAN streaming are outside the [supported scope](docs/relay.md). Read the [security policy](SECURITY.md) before you start.
 
@@ -34,6 +34,14 @@ In that shell, build the relay and run the test.
 
 Look for `'frames_each': 180` and a successful exit. Both viewers join an active stream. The test checks their decoded frames against a direct decode and stops the server.
 
+To try two publishers on the same port without a display, run this after the build.
+
+```sh
+python3 -B experiments/phase3/multistream.py "$(mktemp -d)/multiple"
+```
+
+Look for 180 decoded frames on each of `/live` and `/floor/camera-2`. The test checks that each viewer received the correct video.
+
 ## Watch a test stream
 
 On a machine with a display, open three terminals at the repository root. Run `nix develop --no-update-lock-file` in each one. If you prefer a manual setup, install [Blood 0.0.26 and the platform build tools](docs/development.md#install-blood-manually), FFmpeg with `libx264`, and FFplay. You can then skip the Nix command.
@@ -47,7 +55,7 @@ cd server
 BLOOD_THREADS=2 blood --frozen build --release && ./hakudo
 ```
 
-Wait for `event=ready port=8554`. If the port is busy, run `./hakudo --port 0` in `server`. Replace `8554` in both URLs below with the port in the log.
+Wait for `event=ready port=8554`. If the port is busy, run `./hakudo --port 0` in `server`. Replace `8554` in all URLs below with the port in the log.
 
 ### 2. Publish with FFmpeg
 
@@ -71,13 +79,36 @@ Once FFmpeg's `frame` counter starts moving, run this command in the third termi
 ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/live
 ```
 
-Allow a few seconds for the first picture. To add another viewer, run the same command in another terminal with FFplay available. When the publisher finishes, FFplay exits and the server logs `event=idle`. Press Ctrl+C in the first terminal to stop the server.
+Allow a few seconds for the first picture. To add another viewer, run the same command in another terminal. FFplay exits when its publisher finishes.
+
+### Add a second stream
+
+Keep Hakudo running. In another terminal with FFmpeg, publish a smaller, mirrored test pattern on the same port.
+
+```sh
+ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=640x360:rate=30 -vf hflip \
+  -frames:v 2250 -an -c:v libx264 -threads 1 -preset veryfast \
+  -b:v 1M -maxrate 1M -bufsize 1M -g 60 -sc_threshold 0 \
+  -x264-params slices=1:open-gop=0 \
+  -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/floor/camera-2
+```
+
+Open the second URL in another terminal with FFplay.
+
+```sh
+ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/floor/camera-2
+```
+
+Each [path](docs/relay.md#stream-names) accepts one publisher. Stop one FFmpeg process to see the other stream continue. After all clients leave, look for `event=idle`. Press Ctrl+C in the server terminal to stop Hakudo.
 
 If you see no video, check the [publishing and playback steps](docs/development.md#publish-and-watch-a-stream) and the [recovery guide](docs/recovery.md). On a Mac, you can also [build, run the standalone executable, and verify playback in one test](docs/release.md#run-the-combined-check).
 
 ## What we tested
 
-The [source import checks](docs/release.md#source-import) cover builds and playback on macOS and Linux. The results below predate the [rename to Hakudo](docs/decisions/0011-hakudo.md#historical-test-records).
+- We [checked simultaneous playback](docs/benchmarks/phase-7.md) and measured the cost of serving 1,000 local viewers on one path or 100 paths. The load test uses [higher connection and process limits](docs/development.md#set-connection-and-memory-limits).
+- The [H.264 compatibility checks](docs/benchmarks/phase-6.md) cover B-frames, default FFmpeg packet sizes and dynamic RTP payload types.
+
+The following tests predate the [rename to Hakudo](docs/decisions/0011-hakudo.md#historical-test-records).
 
 - In the [Mac mini endurance test](docs/benchmarks/phase-5.md), 1,000 viewers reading at the normal rate on the same host received every RTP packet for 2 hours. By default, Hakudo disconnects slow viewers that reach the send queue limit. Those viewers must reconnect.
 - The [short MacBook Air test](docs/benchmarks/phase-5-macbook.md) covered a source build, running the executable on its own, decoding with two FFplay viewers, and streaming to 100 viewers. We ran the [main comparison with MediaMTX](docs/benchmarks/phase-5-comparison.md) on the Mac mini.
@@ -88,8 +119,12 @@ Run the following commands from the repository root to build the default executa
 
 ```sh
 nix develop --no-update-lock-file
+work=$(mktemp -d)
 (ulimit -Sn 2048 && ./scripts/check) &&
-  python3 -B experiments/phase3/playback.py "$(mktemp -d)/playback" --binary server/hakudo
+  python3 -B experiments/phase3/playback.py "$work/playback" &&
+  python3 -B experiments/phase3/playback.py "$work/defaults" --ffmpeg-defaults &&
+  python3 -B experiments/phase3/multistream.py "$work/multiple" \
+    --references "$work/playback/result.json" "$work/defaults/result.json"
 ```
 
 [Development guide](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Instructions for agents](AGENTS.md)

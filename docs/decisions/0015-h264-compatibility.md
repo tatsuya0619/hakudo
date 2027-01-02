@@ -1,6 +1,8 @@
 # ADR 0015. Preserve H.264 packet order and the publisher's payload type
 
-**Phase 6 scope agreed on 2027-01-02 JST.** The implementation choices below are proposed for review. They revise the input limits and compatibility guidance in [ADR 0006](0006-mvp-scope.md). The original benchmark settings remain in use.
+**Accepted on 2027-01-02 JST** · [PR #3](https://github.com/tatsuya0619/hakudo/pull/3) · [Multiple streams](0016-multiple-streams.md)
+
+These decisions revise the input limits and compatibility guidance in [ADR 0006](0006-mvp-scope.md). The original benchmark settings remain in use.
 
 ## Context
 
