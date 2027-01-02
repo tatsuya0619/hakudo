@@ -2,6 +2,8 @@
 
 **Static build agreed on 2027-01-01 JST.** This extends the Ubuntu builds and checks in [ADR 0013](0013-linux-playback.md). Linux distribution remains undecided.
 
+The [Blood 0.0.30 upgrade](../benchmarks/blood-0-0-30.md) replaces the original 0.0.26 pin. See the [current build instructions](../development.md#tools-and-test-environments).
+
 ## Context
 
 The standard build needs only one executable, `hakudo`. It uses the host's glibc and dynamic loader. Link the required C library code into the executable so users can try it on systems without these components.

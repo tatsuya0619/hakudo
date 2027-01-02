@@ -4,9 +4,13 @@
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [compares decoded video from two FFplay viewers](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
+## Blood upgrade
+
+We updated the server and the Phase 1 prototype to Blood 0.0.30. The relay keeps its configured memory limits and checks buffer capacities after allocation. See the [compatibility and load checks](benchmarks/blood-0-0-30.md) and the [updated reservation examples](relay.md#how-the-reservations-work).
+
 ## Phase 7
 
-[Multiple streams](phases/07-multiple-streams.md) are ready for review. [Publish a second stream](../README.md#add-a-second-stream) by changing the path on the same port. Each path supports one publisher and one H.264 track. Viewers must reconnect to watch a replacement publisher. A different path can keep playing. [ADR 0016](decisions/0016-multiple-streams.md) explains how the process shares memory and schedules delivery.
+[Multiple streams](phases/07-multiple-streams.md) landed in [PR #4](https://github.com/tatsuya0619/hakudo/pull/4). [Publish a second stream](../README.md#add-a-second-stream) by changing the path on the same port. Each path supports one publisher and one H.264 track. Viewers must reconnect to watch a replacement publisher. A different path can keep playing. [ADR 0016](decisions/0016-multiple-streams.md) explains how the process shares memory and schedules delivery.
 
 In the [1,000-viewer comparison](benchmarks/phase-7.md) all packets arrived with one publisher and with 100. On the Mac mini the median peak RSS rose from 12.38 to 24.61 MiB. Pooled RTP p99 went from 12.81 to 13.01 ms. The 100-stream workload needs [higher connection and process limits](development.md#set-connection-and-memory-limits) than the defaults. We have only measured this workload in short runs.
 
@@ -38,7 +42,7 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Review the [Phase 7 results](benchmarks/phase-7.md) and memory policy before deciding whether to start [Phase 8](roadmap.md#next-steps). Keep the listener on loopback pending a review of access rules and transport protection. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
+1. Review the [Blood upgrade](benchmarks/blood-0-0-30.md) before deciding whether to start [Phase 8](roadmap.md#next-steps). Keep the listener on loopback pending a review of access rules and transport protection. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 

@@ -8,7 +8,7 @@ Test the [server](../server/) on a trusted machine that only you use. The listen
 
 | Task | Tools or platforms | Details |
 | --- | --- | --- |
-| Implementation and tests | Blood and its built-in test runner | Pinned to 0.0.26. [Set up and check the version](research/distribution.md). |
+| Implementation and tests | Blood and its built-in test runner | Pinned to 0.0.30. [Set up and check the version](#install-blood-manually). |
 | Builds and functional tests | Apple Silicon Mac, Ubuntu 24.04 on x86_64 and arm64 | Use the [Nix development shell](#set-up-the-development-environment-with-nix) or install the tools manually. |
 | Publishing and playback | FFmpeg as publisher, FFplay as viewer | We tested RTSP/TCP and H.264 with 9.0.2. |
 | Performance comparison | MediaMTX | We [measured the baseline](benchmarks/phase-2.md) with v1.23.0. |
@@ -20,8 +20,8 @@ The [short Mac test](release.md#run-the-combined-check) requires Python 3.10 or 
 
 Install [Nix](https://nix.dev/install-nix) and the build tools for your operating system.
 
-- **macOS** · Install Xcode Command Line Tools. Check the compiler with `xcrun --find clang`.
-- **Ubuntu 24.04** · Install `build-essential`, `clang`, and `binutils`. The shell uses `/usr/bin/clang`. The default build links against the system glibc. The [static build](#build-a-static-linux-executable) includes musl. Nix supplies LLD and musl. [Blood 0.0.26 requires](https://github.com/anomalyco/blood/blob/v0.0.26/README.md#L54-L63) Haswell or Zen or newer on x86_64. On arm64, use a CPU equivalent to Graviton2 or Raspberry Pi 5 or newer.
+- **macOS 15 or later on Apple Silicon** · Install Xcode Command Line Tools. Run `xcrun clang --version`. Blood requires Apple Clang 17+ or upstream Clang 18+.
+- **Ubuntu 24.04** · Install `build-essential`, `clang`, and `binutils`. The shell uses `/usr/bin/clang`. The default build links against the system glibc. The [static build](#build-a-static-linux-executable) includes musl. Nix supplies LLD and musl. For [Blood 0.0.30](https://github.com/anomalyco/blood/blob/v0.0.30/README.md#L54-L63) on x86_64, use Clang 16 or later and a Haswell or Zen CPU or newer. On arm64, use Clang 18 or later and a CPU equivalent to Graviton2 or Raspberry Pi 5 or newer.
 
 Run this command from the repository root.
 
@@ -29,33 +29,41 @@ Run this command from the repository root.
 nix develop --no-update-lock-file
 ```
 
-The [development shell](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-develop) uses the versions in [flake.nix](../flake.nix) and [flake.lock](../flake.lock). It provides Blood 0.0.26, Go 1.27.4, Python 3.14.10, and FFmpeg 9.0.2, including FFplay and FFprobe. Run `exit` to return to your original shell. Only comparisons need [a separate MediaMTX installation](release.md#compare-with-mediamtx).
+The [development shell](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-develop) uses the versions in [flake.nix](../flake.nix) and [flake.lock](../flake.lock). It provides Blood 0.0.30, Go 1.27.4, Python 3.14.10, and FFmpeg 9.0.2, including FFplay and FFprobe. Run `exit` to return to your original shell. Only comparisons need [a separate MediaMTX installation](release.md#compare-with-mediamtx).
 
 - If `nix-command` or `flakes` is disabled, use `nix --extra-experimental-features 'nix-command flakes' develop --no-update-lock-file` instead.
 - For automatic environment switching, enable the shell hook for [direnv](https://direnv.net/man/direnv.1.html) 2.38.0 or later. Review [.envrc](../.envrc) and run `direnv allow`. If [prompted to approve](https://direnv.net/man/direnv-stdlib.1.html) `flake.nix` and `flake.lock`, review both and run `direnv allow` again. Review the files again whenever they change.
-- Use `nix flake update blood` or `nix flake update nixpkgs` only when [updating versions](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-flake-update). Review the lock file diff, reopen the development shell, and run the [required checks](#required-pr-and-ci-checks). For a Blood upgrade, align `toolchain` in the [server](../server/package.blood) and [experiment package](../experiments/phase1/package.blood). Update the Linux arm64 SHA-256 in `flake.nix` as well.
+- Use `nix flake update blood` or `nix flake update nixpkgs` only when [updating versions](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-flake-update). Review the lock file diff and reopen the development shell.
+
+#### Update the Blood toolchain
+
+1. Run `nix flake update blood`. Check which version the new input provides. Update the Linux arm64 SHA-256 in `flake.nix` from the same [official release](https://github.com/anomalyco/blood/releases). Leave `nixpkgs` unchanged.
+2. In the new shell, run `BLOOD_TOOLCHAIN=local blood rewrite --to X.Y.Z` in both [server](../server/) and [experiments/phase1](../experiments/phase1/). Substitute the new version. This previews the migration using the new compiler while each package still pins the old one. Review the output. To apply it, run the same command with `--apply` in a separate clean checkout of the original revision for each package. Keep the new shell active. Copy the changes back to your upgrade branch.
+3. Check both `toolchain` fields, run the [required checks](#required-pr-and-ci-checks), and verify playback. Update the manual download hashes and review the [distribution notices](../THIRD-PARTY-NOTICES.md). Check memory reservations and compare load results when the runtime changes. See the [0.0.30 upgrade](benchmarks/blood-0-0-30.md).
+
+`blood guide upgrading` explains the [migration commands](https://github.com/anomalyco/blood/blob/v0.0.30/README.md#L63). Use `blood update --check` to check for a compiler release. `blood update` updates a personal installation. It leaves the Nix lock file and both project pins unchanged.
 
 ### Install Blood manually
 
-Install the OS tools listed above even if you skip Nix. On Ubuntu, also install `lld` and, for the [static build](#build-a-static-linux-executable), `musl-dev`. The following example downloads the [official Blood 0.0.26 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.26) with `curl`, verifies its SHA-256 with `shasum`, and extracts it into a temporary directory.
+Install the OS tools listed above even if you skip Nix. On Ubuntu, also install `lld` and, for the [static build](#build-a-static-linux-executable), `musl-dev`. The following example downloads the [official Blood 0.0.30 distribution](https://github.com/anomalyco/blood/releases/tag/v0.0.30) with `curl`, verifies its SHA-256 with `shasum`, and extracts it into a temporary directory.
 
 ```sh
 blood_dir=$(mktemp -d "${TMPDIR:-/tmp}/hakudo-blood.XXXXXXXX") && (
   case "$(uname -s)-$(uname -m)" in
-    Darwin-arm64) platform=macos-arm64; hash=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 ;;
-    Linux-x86_64) platform=linux-x86_64; hash=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 ;;
-    Linux-aarch64) platform=linux-arm64; hash=5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870 ;;
+    Darwin-arm64) platform=macos-arm64; hash=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed ;;
+    Linux-x86_64) platform=linux-x86_64; hash=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab ;;
+    Linux-aarch64) platform=linux-arm64; hash=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387 ;;
     *) echo "Unsupported OS or CPU" >&2; exit 1 ;;
   esac
   cd "$blood_dir" &&
-  curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-$platform.tar.gz" -o blood.tar.gz &&
+  curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-$platform.tar.gz" -o blood.tar.gz &&
   echo "$hash  blood.tar.gz" | shasum -a 256 -c - &&
   tar -xzf blood.tar.gz &&
   ./blood --version
 ) && export PATH="$blood_dir:$PATH"
 ```
 
-When you see `blood 0.0.26`, continue to [step 1 in the README](../README.md#1-start-the-server) in the same terminal. The `PATH` change applies only to this shell. If you install `blood` elsewhere, keep `std-store/` and `share/` from the same distribution alongside it.
+When you see `blood 0.0.30`, continue to [step 1 in the README](../README.md#1-start-the-server) in the same terminal. The `PATH` change applies only to this shell. If you install `blood` elsewhere, keep `std-store/` and `share/` from the same distribution alongside it.
 
 ## Publish and watch a stream
 
@@ -139,7 +147,7 @@ For changes to memory boundaries or ownership, you can also run `blood --frozen 
 
 ## Build a static Linux executable
 
-Ubuntu 24.04 on x86_64 and arm64 is supported. The build selects the [Blood 0.0.26 musl target](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/drive_core/toolchain/link_exec.blood#L133-L164) for the host CPU. It leaves the default `server/hakudo` in place.
+Ubuntu 24.04 on x86_64 and arm64 is supported. The build selects the [Blood 0.0.30 musl target](https://github.com/anomalyco/blood/blob/v0.0.30/compiler/drive_core/toolchain/link_exec.blood#L133-L164) for the host CPU. It leaves the default `server/hakudo` in place.
 
 At the repository root, open the [development shell](#set-up-the-development-environment-with-nix) and run this command. The same command works with a [manual setup](#install-blood-manually).
 
@@ -182,7 +190,7 @@ python3 -B experiments/phase3/multistream.py "$work/multiple" --binary server/ha
 
 The first command uses the original `-bf 0 -pkt_size 1200` input. The second omits just these two overrides. It checks that the reference includes packets larger than 1,452 B, no packets larger than 1,472 B and at least one backwards step in presentation time. Each profile has its own reference.
 
-In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 frames of 720p H.264 video at 30 fps. Two FFplay viewers join midstream and decode 180 frames each. Live FFplay viewers use `-noframedrop` so that a scheduling delay cannot make the player skip late frames before the checksum filter. The test compares the full sequence of frame checksums against a direct decode without the relay. SDL uses a dummy video driver, so the test does not assess display quality or playback smoothness.
+In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 frames of 720p H.264 video at 30 fps. Two FFplay viewers join midstream and decode 180 frames each. Both the direct reference and the live FFplay viewers use `-noframedrop` so that a scheduling delay cannot make the player skip late frames before the checksum filter. The test compares the full sequence of frame checksums against a direct decode without the relay. SDL uses a dummy video driver, so the test does not assess display quality or playback smoothness.
 
 The [simultaneous test](../experiments/phase3/multistream.py) runs the two profiles on `/live` and `/floor/camera-2` with one FFplay viewer each. It requires all four connections to overlap and both sets of 180 decoded frames to match their respective references. Use the two `result.json` files from the same environment in the order shown above. Omit `--references` to generate both references directly.
 
@@ -196,7 +204,7 @@ Follow the [Phase 5 procedure](benchmarks/phase-5-method.md) to measure continuo
 python3 -B experiments/phase5/criteria.py
 ```
 
-To run just the [generated parser tests](../server/roundtrip_tests.blood) included in `./scripts/check`, use the command below. The Blood 0.0.26 VM tries 512 supported inputs each for RTSP, RTP, RTCP, and SDP.
+To run just the [generated parser tests](../server/roundtrip_tests.blood) included in `./scripts/check`, use the command below. The Blood 0.0.30 VM tries 512 supported inputs each for RTSP, RTP, RTCP, and SDP.
 
 ```sh
 (
@@ -285,7 +293,7 @@ Run this command from the repository root on a trusted, single-user Mac. The pro
 python3 experiments/phase1/verify.py
 ```
 
-See the [Blood verification steps](research/blood.md). We tested with Python 3.14.6 and no external Python packages. For Blood setup, see [version pinning and distribution requirements](research/distribution.md). To run only the tests, use the following commands.
+See the [Blood verification steps](research/blood.md). We tested with Python 3.14.6 and no external Python packages. For the current compiler, see the [setup instructions](#tools-and-test-environments). The [distribution study](research/distribution.md) covers the original 0.0.26 prototype. To run only the tests, use the following commands.
 
 ```sh
 (
@@ -322,7 +330,7 @@ Run this example in a terminal on the Mac mini. It creates a sample in a tempora
 )
 ```
 
-With Blood 0.0.26, 1 test passes and the final line reads `hello from hello`. When the commands in parentheses finish, the shell returns to the original directory.
+With Blood 0.0.30, 1 test passes and the final line reads `hello from hello`. When the commands in parentheses finish, the shell returns to the original directory.
 
 ## Command reference
 

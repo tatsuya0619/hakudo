@@ -33,7 +33,7 @@ priv fn new_frame(l: Limits) -> Frame {
     let packets = Vec.with_capacity<Packet>(l.frame_bytes / 17)
     assert packets.cap() == l.frame_slots
     let size = std.num.min(l.frame_bytes, TURN_BYTES)
-    let batch = std.bytes.Bytes.with_capacity(size)
+    let batch = budgeted_buffer(size)
     assert batch.cap() == size
     Frame { packets: move packets, batch: move batch }
 }

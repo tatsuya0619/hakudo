@@ -753,6 +753,21 @@ class RelayTests(unittest.TestCase):
         self.closed(reader)
         self.assertEqual(self.reason(source), "rtp_too_large")
 
+    def test_large_sdp_then_frame_at_packet_and_frame_limits(self):
+        self.start(
+            "--header-bytes", 1472, "--rtcp-bytes", 512, "--rtp-bytes", 1200, "--frame-bytes", 1204
+        )
+        sdp = SDP.replace(b"No Name", b"N" * (1500 - len(SDP) + 7))
+        self.assertEqual(len(sdp), 1500)
+        source = self.client().publish(sdp)
+        viewer = self.client().play()
+        packet = rtp(1, KEY + b"\x55" * (1200 - 14))
+        source.send(packet)
+        viewer.expect(packet)
+        source.call("TEARDOWN")
+        self.closed(viewer)
+        wait_for(self.directory, "idle")
+
     def test_frame_and_packet_limits(self):
         self.start("--rtp-bytes", 1452, "--frame-bytes", 1456)
         source = self.client().publish()

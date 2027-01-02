@@ -10,7 +10,7 @@ Build from source on an Apple Silicon Mac or Ubuntu 24.04 (x86_64 or arm64). The
 
 The [headless playback test](docs/development.md#verify-playback-without-a-display) starts Hakudo, generates test video with FFmpeg, and connects two FFplay viewers. You can run it without a camera, a display, or a video file.
 
-Install [Nix](https://nix.dev/install-nix) with flakes enabled and the [build tools for your platform](docs/development.md#set-up-the-development-environment-with-nix). Use Xcode Command Line Tools on macOS. On Ubuntu, install `build-essential`, `clang`, and `binutils`.
+Install [Nix](https://nix.dev/install-nix) with flakes enabled and the [build tools for your platform](docs/development.md#set-up-the-development-environment-with-nix). Use Xcode Command Line Tools on macOS 15 or later with Apple Silicon. On Ubuntu, install `build-essential`, `clang`, and `binutils`.
 
 If you don't have a local copy yet, clone the repository.
 
@@ -19,7 +19,7 @@ git clone https://github.com/tatsuya0619/hakudo.git
 cd hakudo
 ```
 
-From the repository root, open the [development shell](docs/development.md#set-up-the-development-environment-with-nix). It provides [Blood 0.0.26](docs/development.md#install-blood-manually), Go, Python, FFmpeg with `libx264`, and FFplay.
+From the repository root, open the [development shell](docs/development.md#set-up-the-development-environment-with-nix). It provides [Blood 0.0.30](docs/development.md#install-blood-manually), Go, Python, FFmpeg with `libx264`, and FFplay.
 
 ```sh
 nix develop --no-update-lock-file
@@ -44,7 +44,7 @@ Look for 180 decoded frames on each of `/live` and `/floor/camera-2`. The test c
 
 ## Watch a test stream
 
-On a machine with a display, open three terminals at the repository root. Run `nix develop --no-update-lock-file` in each one. If you prefer a manual setup, install [Blood 0.0.26 and the platform build tools](docs/development.md#install-blood-manually), FFmpeg with `libx264`, and FFplay. You can then skip the Nix command.
+On a machine with a display, open three terminals at the repository root. Run `nix develop --no-update-lock-file` in each one. If you prefer a manual setup, install [Blood 0.0.30 and the platform build tools](docs/development.md#install-blood-manually), FFmpeg with `libx264`, and FFplay. You can then skip the Nix command.
 
 ### 1. Start the server
 

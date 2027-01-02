@@ -2,12 +2,19 @@ namespace hakudo
 
 priv const CONTROL_RESERVE: u64 = 2 * 1024 * 1024
 
-// Blood 0.0.26 rounds small Vec.with_capacity allocations up to a size class.
+// Blood 0.0.30 can round up both Vec.with_capacity and Bytes.with_capacity.
 priv fn allocated_slots<T: ?Discard>(requested: u64) -> u64 {
     let empty = Vec.with_capacity<T>(requested)
     let slots = empty.cap()
     Vec.drain_with(move empty) { move _ => assert false }
     slots
+}
+
+// Byte reservations use the requested size. Keep the zeroed buffer's capacity for writes.
+priv fn budgeted_buffer(size: u64) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.zeroed(size)
+    bytes.clear()
+    bytes
 }
 
 @derive(Copy)

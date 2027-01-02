@@ -1,6 +1,8 @@
 # ADR 0016. Share one RTSP listener across independent paths
 
-**Proposed for review on 2027-01-02 JST.** The [Phase 7 scope](../phases/07-multiple-streams.md) is agreed. This proposal extends [ADR 0006](0006-mvp-scope.md) and revises admission in [ADR 0009](0009-connection-limits.md). Each publication keeps the [Phase 6 video contract](0015-h264-compatibility.md).
+**Accepted on 2027-01-02 JST** · [PR #4](https://github.com/tatsuya0619/hakudo/pull/4) · [Phase 7](../phases/07-multiple-streams.md)
+
+This decision extends [ADR 0006](0006-mvp-scope.md) and revises admission in [ADR 0009](0009-connection-limits.md). Each publication keeps the [Phase 6 video contract](0015-h264-compatibility.md).
 
 ## Context
 

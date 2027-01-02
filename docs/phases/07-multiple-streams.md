@@ -1,6 +1,6 @@
 # Phase 7. Multiple streams
 
-[Roadmap](../roadmap.md#next-steps) · [Phase 6](06-h264-compatibility.md) · [Proposed design](../decisions/0016-multiple-streams.md) · [Results](../benchmarks/phase-7.md)
+[Roadmap](../roadmap.md#next-steps) · [Phase 6](06-h264-compatibility.md) · [Design](../decisions/0016-multiple-streams.md) · [Results](../benchmarks/phase-7.md)
 
 **Goal.** Publish and watch independent H.264 streams through one loopback listener. Keep existing `/live` clients working. A publisher failure, a full viewer queue or a path reaching its budget should leave the other paths running.
 

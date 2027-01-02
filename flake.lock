@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798534930,
-        "narHash": "sha256-3njqVyUFx+X8RqgQ9y+r+B5GFk/S/nbjtXU2lf/XW9k=",
+        "lastModified": 1798794085,
+        "narHash": "sha256-4Y+URqRyKYlRkEW0ViFx75w0u9n+74vmVxk2LBBOG7Q=",
         "owner": "davidpdrsn",
         "repo": "blood-flake",
-        "rev": "fb4ddd63a51c01b5153880e4e68868e5d8d51c13",
+        "rev": "c6d41fb52989b8ab2b0fc520e78fa00f390b30df",
         "type": "github"
       },
       "original": {

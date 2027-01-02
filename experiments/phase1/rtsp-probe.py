@@ -170,6 +170,7 @@ def decode(listener, url, blocks, sdp, expected_frames):
             "-nostats",
             "-autoexit",
             "-an",
+            "-noframedrop",
             "-vf",
             "showinfo",
             "-rtsp_transport",
