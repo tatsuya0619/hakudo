@@ -2,7 +2,7 @@
 
 [Start and watch a stream](development.md#publish-and-watch-a-stream) · [Recovery](recovery.md) · [Scope decision](decisions/0006-mvp-scope.md) · [Functional checks](benchmarks/phase-3.md) · [Performance comparison](benchmarks/phase-4.md)
 
-Hakudo relays multiple H.264 streams on one IPv4 listener. Each path has one source and can have many viewers. A source can push to the listener or [let Hakudo pull from it](rtsp-pull.md). It sends H.264 and can add one [AAC track](#aac-audio). The default is plaintext RTSP over TCP on `127.0.0.1`. In [protected mode](protected-access.md), the relay requires mutual TLS for RTSP, RTP and RTCP on the chosen IP. The server does not record media or support UDP.
+Hakudo relays multiple live streams on one IPv4 listener. Each path has one source and can have many viewers. A source can push to the listener or [let Hakudo pull from it](rtsp-pull.md). It sends [H.264 or H.265](#video-formats) and can add one [AAC track](#aac-audio). The default is plaintext RTSP over TCP on `127.0.0.1`. In [protected mode](protected-access.md), the relay requires mutual TLS for RTSP, RTP and RTCP on the chosen IP. The server does not record media or support UDP.
 
 ## Stream names
 
@@ -20,7 +20,7 @@ A row in `--pulls` reserves its local path until shutdown. An authorized `ANNOUN
 | --- | --- | --- |
 | Prepare | The relay checks the SDP on `ANNOUNCE` and reserves the path. A second publisher on that path gets `455`. | Once publishing starts, `DESCRIBE` returns the viewer SDP. Before that, it returns `404`. |
 | Connect | Send `SETUP` with `mode=record` for every announced track. The first media section uses `streamid=0`, even when it carries audio. | Send `SETUP` for either or both tracks in any order. Each response identifies the output SSRC for that track. |
-| Start | `RECORD` makes the stream available. | After `PLAY`, video viewers wait for the next complete IDR. Audio-only viewers start at the next complete audio group. The relay omits `RTP-Info` because the next packet is unknown. |
+| Start | `RECORD` makes the stream available. | After `PLAY`, video viewers wait for the next complete keyframe. Audio-only viewers start at the next complete audio group. The relay omits `RTP-Info` because the next packet is unknown. |
 | Continue | RTP on either track refreshes the publisher's inactivity deadline. | `OPTIONS`, an empty `GET_PARAMETER`, and RTCP keep the session alive. |
 | End | `TEARDOWN`, BYE, EOF, an error, or a timeout ends the stream and closes all viewers in that generation. | A viewer leaving closes only its own connection. Reconnecting requires a new Session. |
 
@@ -36,26 +36,38 @@ If FFmpeg reports 415 during `ANNOUNCE`, look for `event=closed` and `status=415
 
 | Reason | What to check |
 | --- | --- |
-| `unsupported_audio` | Check the [AAC settings](#aac-audio). Send H.264 with one supported AAC track or use `-an` for video alone. |
-| `unsupported_codec` | The video encoding is outside the H.264 subset, for example H.265. Use `-c:v libx264`. |
+| `unsupported_audio` | Check the [AAC settings](#aac-audio). Send H.264 or H.265 with one supported AAC track or use `-an` for video alone. |
+| `unsupported_codec` | The video encoding is unsupported, for example VP9. Try `-c:v libx264` or `-c:v libx265`. |
 | `unsupported_tracks` | Send one video track and at most one audio track. A file can contain extra tracks. Choose them with `-map 0:v:0 -map 0:a:0`. |
 | `unsupported_payload_type` | Use a different dynamic RTP payload type from 96 through 127 for each track. |
-| `invalid_sdp` | Check the [supported SDP](#why-the-relay-waits-for-a-complete-frame), including matching numbers, clock rate, parameter sets and control URL. |
+| `invalid_sdp` | Check the [supported SDP](#video-formats), including matching numbers, clock rate, parameter sets and control URL. |
 | `unsupported_content_type` | Set `Content-Type` to `application/sdp`. |
 
-The following publisher errors after `RECORD` close the publication and its viewers. Correct the input before publishing again. An invalid RTCP block from a viewer closes only that viewer. For ordinary fragment loss the relay [waits for another IDR](#why-the-relay-waits-for-a-complete-frame).
+The following publisher errors after `RECORD` close the publication and its viewers. Correct the input before publishing again. An invalid RTCP block from a viewer closes only that viewer. For ordinary fragment loss the relay [waits for another keyframe](#why-the-relay-waits-for-a-complete-frame).
 
 - `payload_type_mismatch` means the RTP payload type differs from the one in ANNOUNCE. The marker bit is separate.
 - `rtp_too_large` or `rtcp_too_large` means the declared packet exceeds its [input limit](#connection-lifetime-and-budgets). Check `--rtp-bytes` or `--rtcp-bytes`. To reduce the RTP size on FFmpeg, try `-pkt_size 1200`. A zero-length block still reports `block_length`.
+- `invalid_rtp` can indicate a changed SSRC or parameter set, an unreadable aggregate or an unsupported packet type such as H.265 PACI.
 - `frame_bytes` means a complete picture would exceed the frame budget, even if each packet fits. Reducing packet size alone adds headers. Check the encoder's peak frame size and the queue budget.
+
+## Video formats
+
+The [session description](../server/sdp.blood) must specify one video track with a 90 kHz clock and a [dynamic payload type](decisions/0015-h264-compatibility.md) from 96 to 127. Write the number in decimal without leading zeros. The `m=video`, `a=rtpmap` and `a=fmtp` lines must agree. `DESCRIBE` preserves this number. The encoding and parameter names are case-insensitive.
+
+| Encoding in `rtpmap` | Required `fmtp` settings | RTP payloads | Where playback starts |
+| --- | --- | --- | --- |
+| [H264/90000](../server/h264.blood) | `packetization-mode=1` and `sprop-parameter-sets` with one SPS and one PPS. An optional `profile-level-id` must match. | Single NAL, STAP-A, FU-A | IDR |
+| [H265/90000](../server/h265_sdp.blood) | One Base64 value each for `sprop-vps`, `sprop-sps` and `sprop-pps`. Optional `tx-mode=SRST` and `sprop-max-don-diff=0`. | [Single NAL, AP, FU](../server/h265.blood) | IDR or CRA |
+
+Keep the codec and its parameter sets fixed for the life of a publication. Hakudo checks NAL types, minimum lengths and references between the parameter sets. It does not decode pictures or check the entire bitstream. The [H.265 subset](research/h265.md) requires a single layer in decoding order. Extra format parameters, decoding order numbers, PACI and broken link access (BLA) pictures are outside this subset.
 
 ## Why the relay waits for a complete frame
 
-The [SDP parser](../server/sdp.blood) follows the [FFmpeg example](research/rtsp.md). It requires one H.264 video track, a 90 kHz clock, `packetization-mode=1`, and fixed SPS and PPS values. It checks Base64, NAL types, matching IDs, minimum field lengths, and the profile if given. We also consulted [FFmpeg's SPS and PPS syntax](https://github.com/FFmpeg/FFmpeg/blob/master/libavcodec/cbs_h264_syntax_template.c). The relay does not decode the video to validate the full bitstream. Use one [dynamic payload type](decisions/0015-h264-compatibility.md) from 96 to 127, written in decimal without leading zeros. The `m=video`, `a=rtpmap` and `a=fmtp` lines must agree. DESCRIBE preserves this number. The encoding and format parameter names are case-insensitive.
-
-1. The [RTP parser](../server/rtp.blood) reads the sequence number, timestamp, SSRC, marker, and payload. The [H.264 parser](../server/h264.blood) checks single NAL units, STAP-A packets, and FU-A fragments. Sequence numbers and timestamps can wrap. The relay uses sequence numbers to count and discard duplicate and late packets. With B-frames, a later packet can have an earlier presentation timestamp. The relay forwards pictures in decoding order and keeps their timestamps.
-2. The [stream state](../server/stream.blood) holds packets with the same timestamp until the marker arrives. If a fragment is missing, viewers never receive just the beginning of the frame. A new viewer cannot join a frame in progress. After loss or fragment damage, the relay waits for the next complete IDR frame. A change in SPS or PPS ends the stream. So does loss that prevents the relay from verifying a fragmented SPS or PPS against the current settings.
+1. The [RTP parser](../server/rtp.blood) reads the sequence number, timestamp, SSRC, marker and payload. The [video parser](../server/video.blood) selects the codec for this path. Sequence numbers and timestamps can wrap. The relay discards duplicate and late packets. With B-frames, a later packet can have an earlier presentation timestamp. The relay forwards pictures in decoding order and keeps their timestamps.
+2. The [stream state](../server/stream.blood) holds packets with the same timestamp until the marker arrives. A viewer cannot join a frame in progress. After loss or damage, the relay discards incomplete pictures and waits for the next complete keyframe. A changed parameter set ends the publication. So does damage that prevents the relay from verifying a fragmented parameter set.
 3. The [send queue](../server/queue.blood) shares each packet body as `Shared<Bytes>`. The relay writes the SSRC chosen for this track and generation into the body once, leaving all other RTP bytes intact. It adds a `$` header per connection and advances by the number of bytes written. RTSP responses and RTCP follow the same ordering. A partial write must finish before another message can start.
+
+An H.265 open group of pictures (GOP) may have only one IDR at startup. A later clean random access (CRA) picture can start playback too. A viewer joining or recovering at a CRA skips the associated RASL pictures that may need older references. A viewer already playing through that CRA keeps them. Skipping leaves gaps in the RTP sequence. [Between Hakudo relays](decisions/0020-h265.md#chained-relays), the last relay makes this choice for its viewers.
 
 When the queue is empty, the relay can batch a frame of 2 to 64 packets up to 64 KiB including headers. It assembles the frame in 1 scratch buffer for the first viewer and rewrites only the headers when channel numbers differ. Each viewer can receive the same video bytes in a single send. If the OS accepts only part of the frame, the relay resumes at that offset using individual blocks. For frames outside the batching limits, it passes headers and bodies separately from the start.
 
@@ -76,7 +88,7 @@ A group contains one RTP packet with complete AUs or the packets of a single fra
 
 The relay drops incomplete, malformed or oversized groups. The next valid group can play without a new keyframe. The relay retains any video frame in progress. A packet over the RTP limit, a payload type mismatch or an SSRC change on either track still ends the publication.
 
-A viewer that requests both tracks receives sound after the first complete IDR and pauses both tracks during video recovery. The relay skips any group that began before the IDR completed. A newly received packet can still contain samples with earlier timestamps. FFmpeg can pack over half a second of quiet audio in one packet. The relay preserves the original bytes, so the player may start with a short audio lead. Audio-only viewers do not wait for an IDR.
+A viewer that requests both tracks receives sound after the first complete keyframe and pauses both tracks during video recovery. The relay skips any group that began before the keyframe completed. A newly received packet can still contain samples with earlier timestamps. FFmpeg can pack over half a second of quiet audio in one packet. The relay preserves the original bytes, so the player may start with a short audio lead. Audio-only viewers do not wait for a keyframe.
 
 ## Track clocks
 
@@ -103,7 +115,7 @@ A pass allows up to 16 accepts, 16 new pull attempts, 16 receive operations per 
 | Resource | Defaults and behavior at the limit |
 | --- | --- |
 | Input | Headers up to 16 KiB, SDP 64 KiB, RTP 1,472 B, and RTCP 4 KiB. Packet limits exclude the 4-byte interleaved header. A video frame has a limit of 128 KiB. An audio group has a separate limit of 16 KiB and 64 packets. Both include interleaved headers. |
-| Time | 5 seconds for a TLS handshake, a fresh request deadline after authentication, 5 seconds for partial input, 10 seconds of publisher inactivity, and 60 seconds for a viewer session. The IDR wait lasts 3 seconds from the first input after `PLAY`. |
+| Time | 5 seconds for a TLS handshake, a fresh request deadline after authentication, 5 seconds for partial input, 10 seconds of publisher inactivity, and 60 seconds for a viewer session. The keyframe wait (`--idr-ms`) lasts 3 seconds from the first input after `PLAY`. It covers both IDR and CRA. |
 | Send queue | Both tracks and control share 128 items, 128 KiB, and 250 ms. A partially sent block counts at its full size. By default, the relay closes any connection that cannot stay within all limits. |
 | Per path | `--stream-bytes` defaults to 32 MiB for the source, bound send slots and shared RTP bodies. Old viewers draining on a reused path still count. |
 | Process | `--process-bytes` defaults to 64 MiB for all paths, connection state, pending clients, input, control traffic and fixed reservations. |
@@ -113,9 +125,9 @@ For [outbound RTSP](../server/pull_client.blood), `--request-ms` limits each con
 
 ### How the reservations work
 
-Without pulls on plaintext loopback, the Apple Silicon build with Blood 0.0.30 reserves **3,301,360 B** at startup with all 1,024 default connections available. This covers 2 MiB for control and shutdown, 1,024 connection slots of 536 B, 67 path slots of 864 B and one source of 597,456 B. Increasing `--max-connections` to 10,000 with enough FDs and the same budgets raises startup to **8,108,176 B**. More connection slots leave room for fewer sources, so this configuration reserves 62 path slots. The `path_slots` field is an upper bound. The process also needs memory for connections and frames.
+Without pulls on plaintext loopback, the Apple Silicon build with Blood 0.0.30 reserves **3,304,040 B** at startup with all 1,024 default connections available. This covers 2 MiB for control and shutdown, 1,024 connection slots of 536 B, 67 path slots of 904 B and one source of 597,456 B. Increasing `--max-connections` to 10,000 with enough FDs and the same budgets raises startup to **8,110,656 B**. More connection slots leave room for fewer sources, so this configuration reserves 62 path slots. The `path_slots` field is an upper bound. The process also needs memory for connections and frames.
 
-In protected mode the [process budget](../server/tls.blood) includes 2 MiB more at startup for TLS configuration and grants, 128 KiB per protected connection and an additional 256 KiB per handshake. The relay releases the handshake reservation on successful authentication and the remaining connection reservation at close. It releases both on a failed handshake. With 1,024 available slots, protected startup uses **5,396,784 B** on the same Mac. The remaining budget allows 65 path slots. See the [admission checks](benchmarks/phase-8.md) before estimating viewer capacity.
+In protected mode the [process budget](../server/tls.blood) includes 2 MiB more at startup for TLS configuration and grants, 128 KiB per protected connection and an additional 256 KiB per handshake. The relay releases the handshake reservation on successful authentication and the remaining connection reservation at close. It releases both on a failed handshake. With 1,024 available slots, protected startup uses **5,399,384 B** on the same Mac. The remaining budget allows 65 path slots. See the [admission checks](benchmarks/phase-8.md) before estimating viewer capacity.
 
 1. **Accept.** Reserve 128 send slots of 48 B, 2 KiB of initial input and 1 KiB for control per connection by default. Charge larger responses separately for any excess. Count both old and new input buffers during growth. If admission fails here, the socket closes with `event=refused`.
 2. **Bind.** Count the queue against the chosen path as well. Keep room there for the largest combined video and audio assembly observed so far, with at least one 14-byte RTP packet plus overhead. If admission fails here, check `event=closed` for `status=503` and `stream_limit` or `process_limit`.
@@ -123,7 +135,7 @@ In protected mode the [process budget](../server/tls.blood) includes 2 MiB more 
 4. **Forward.** Each shared body counts once on the path until the last reference goes away. Only the amount above the frame reservation costs extra process space. If a larger frame or retained data causes pressure, release the viewer holding the oldest RTP on that path, then try again. If necessary, release viewers preparing to play there. If the data still cannot fit, end that publisher.
 5. **Release.** Return the queue charge when the connection closes. Release the path when the last member leaves. Keep the initial source reservation until the process stops.
 
-With [pulls](../server/pull.blood), each mapping keeps its path, source, frame allowance, metadata and outbound connection budget through every retry. This includes a queue and input space for an SDP response. Startup requires room for at least one additional incoming client. One pull on the same Mac with default limits raises the startup reservation to **3,776,256 B**. Actual viewer capacity depends on the remaining budgets and the size of the media.
+With [pulls](../server/pull.blood), each mapping keeps its path, source, frame allowance, metadata and outbound connection budget through every retry. This includes a queue and input space for an SDP response. Startup requires room for at least one additional incoming client. One pull on the same Mac with default limits raises the startup reservation to **3,778,936 B**. Actual viewer capacity depends on the remaining budgets and the size of the media.
 
 Blood 0.0.30 can round up the capacity of both vectors and byte buffers. At startup, the relay checks the capacity of an empty vector of the same type. It enforces the configured count and charges actual capacity to the budget. For input buffers, shared packets and frame batches, the relay [allocates zeroed bytes and clears the length](../server/budget.blood). It checks that the capacity matches the reservation.
 
@@ -135,10 +147,10 @@ For plaintext RTSP on macOS, run `./server/hakudo --resync 1` to try [dropping w
 
 1. The relay estimates whether the next frame fits using the socket send buffer size `SO_SNDBUF` and unsent bytes `SO_NWRITE`. It subtracts writes from the last free space estimate and checks again before exceeding it. If space is short and no earlier item is pending, the frame waits in the existing queue for up to 250 ms by default. The relay checks every 10 ms while continuing to serve other connections.
 2. If a frame cannot fit within the time, item, or byte limits, the relay drops frames it has not started writing on that connection and releases their references. It keeps a partially written frame through its final marker, even at an RTP boundary. It preserves the order of RTSP responses and RTCP. Bytes already passed to the OS cannot be recalled.
-3. When the relay can resume, it starts at the next complete IDR frame. If an IDR arrives on the pass when a partial frame becomes writable, the relay first gives that write one pass to advance. Sequence numbers skip. Waiting for the next IDR and draining old video in OS buffers both delay the return to live video.
-4. The deadline from the first drop to the end of the recovery IDR write is `--session-ms`, 60 seconds by default. Control requests can extend the normal session deadline only. The earlier deadline determines whether the reason is `resync_timeout` or `session_timeout`. The relay also disconnects on a timeout for a partial write or control response, or when one frame exceeds the queue limit.
+3. When the relay can resume, it starts at the next complete keyframe. If a keyframe arrives on the pass when a partial frame becomes writable, the relay first gives that write one pass to advance. Sequence numbers skip. Waiting for the next keyframe and draining old video in OS buffers both delay the return to live video.
+4. The deadline from the first drop to the end of the recovery keyframe write is `--session-ms`, 60 seconds by default. Control requests can extend the normal session deadline only. The earlier deadline determines whether the reason is `resync_timeout` or `session_timeout`. The relay also disconnects on a timeout for a partial write or control response, or when one frame exceeds the queue limit.
 
-The same queue can drop whole unsent audio groups. A partial audio write retains its remaining fragments. Dropping audio alone does not start video recovery. A viewer selecting both tracks skips audio while waiting for the recovery IDR.
+The same queue can drop whole unsent audio groups. A partial audio write retains its remaining fragments. Dropping audio alone does not start video recovery. A viewer selecting both tracks skips audio while waiting for the recovery keyframe.
 
 Free space is an estimate. A write can still be partial when the estimate looks sufficient. If the estimate is unavailable or the OS has 0 unsent bytes, the relay makes as much progress as possible with normal nonblocking writes. Recovery is not guaranteed. After a large sequence number gap, FFmpeg may reject the first RTP packet and fail to resume video even when the relay sends a complete IDR. See the [tests that isolated the effect of sequence numbers](benchmarks/phase-4.md#large-jumps-in-sequence-numbers).
 
@@ -156,7 +168,7 @@ Each `event=health` line describes one publisher generation. Group the lines by 
 | `flowing` | At least one frame completed in the last two intervals. |
 | `stalled` | Two intervals passed since the last complete frame or since `RECORD` if no frame has completed. |
 
-To diagnose a stall, compare consecutive snapshots. If `rtp` stops increasing, check the publisher and the connection. If `rtp` grows while `frames` stays flat, check `missing`, `damaged`, `duplicate`, `late` and `incomplete`. A duplicate packet can keep the connection open without advancing the video. A completed frame resets `frame_age_ms`. The `idr` count tracks complete keyframes. The `viewers` count includes clients waiting for a keyframe and those playing this generation. It excludes older viewers draining queued data. These counters measure relay input and session state. To confirm decoding, [check playback](development.md#verify-playback-without-a-display).
+To diagnose a stall, compare consecutive snapshots. If `rtp` stops increasing, check the publisher and the connection. If `rtp` grows while `frames` stays flat, check `missing`, `damaged`, `duplicate`, `late` and `incomplete`. A duplicate packet can keep the connection open without advancing the video. A completed frame resets `frame_age_ms`. Both `health` and `source_end` count complete IDR pictures in `idr` and complete H.265 CRA pictures in `cra`. Check both for an open GOP. The `viewers` count includes clients waiting for a keyframe and those playing this generation. It excludes older viewers draining queued data. These counters measure relay input and session state. To confirm decoding, [check playback](development.md#verify-playback-without-a-display).
 
 The relay reports snapshots through its existing log. It skips output when the log is full. Check `log_drops` before interpreting gaps. A stall report alone does not disconnect a publisher.
 
@@ -166,7 +178,7 @@ The relay writes one [event](../server/events.blood) per line to stdout. The `to
 
 - In `closed`, check `reason` and `status` for the close reason and last RTSP response. The fields `peak_n`, `peak_bytes`, and `peak_ns` record the highest item count, byte count, and age of the oldest queued item. The `pending` field counts unsent items at close. The `tx` field counts bytes passed to the OS. Check the receiver for bytes actually delivered.
 - In `closed`, `rtp` counts completed video packet writes and `audio_rtp` counts completed AAC packet writes. `audio_skipped` counts whole audio groups discarded for queue pressure.
-- The `skipped` count includes frames omitted for a slow viewer and non-IDR frames skipped during recovery. The `resumes` count records complete recovery IDR frames handed to the OS. [Recovery tests](benchmarks/phase-4.md#video-recovery) check actual decoding separately.
+- The `skipped` count includes frames omitted for a slow viewer and frames skipped while waiting to resume. It excludes RASL pictures omitted after a CRA. The `resumes` count records complete recovery keyframes handed to the OS. [Recovery tests](benchmarks/phase-4.md#video-recovery) check actual decoding separately.
 - In `source_end`, `missing` counts missing sequence numbers, `duplicate` counts duplicates, `late` counts packets behind the highest sequence number, `damaged` counts packets classified as damaged, and `incomplete` counts unfinished frames discarded while buffered. Late arrivals do not reduce `missing`.
 - For a publication with AAC, `source_end` adds `audio_rtp` for received packets, `audio_aus` for complete AUs, `audio_missing` for sequence gaps, `audio_damaged` for rejected groups and `audio_incomplete` for unfinished groups at a timestamp change or shutdown.
 - In `idle` and `stopped`, `peak` is the highest total reservation and `peak_stream` is the highest charge on any single path.

@@ -12,12 +12,11 @@ We [published the source](release.md#source-publication) on 2027-01-02 JST and c
 
 ## Next steps
 
-Phase 10 starts with pulling H.264 and optional AAC from a trusted source. Review the results before starting the next change. Upstream authentication and encryption need a separate PR.
+The second part of Phase 10 adds H.265 to both source modes. Review interoperability and the supported camera settings before expanding the scope. Upstream authentication and encryption need a separate PR.
 
 | Phase | What changes | What to verify before moving on |
 | --- | --- | --- |
-| [10. RTSP pull](phases/10-rtsp-pull.md) | Map explicit loopback or private IPv4 RTSP sources to local paths. Keep viewer grants and existing push behavior. Use sender reports by default and allow an [arrival estimate per source](rtsp-pull.md#check-audio-synchronization). | Review [source ownership and retries](decisions/0019-rtsp-pull.md) and the [playback and recovery checks](benchmarks/phase-10-pull.md). |
-| 10. H.265 | Evaluate H.265 forwarding independently of the source mode. | Verify H.265 decoding and H.264 compatibility. Reassess scope and operating limits. |
+| [10. H.265](phases/10-h265.md) | Share RTP delivery, queues and clocks across codecs. Relay one fixed H.264 or H.265 track with optional AAC per path. | Review [the supported subset and CRA recovery](decisions/0020-h265.md), [decoded playback and H.264 regression checks](benchmarks/phase-10-h265.md). Decide which real cameras and network conditions to test next. |
 
 **Binary distribution remains on hold.** The owner decides separately whether to release v0.1.0 after reviewing platforms, practical use and [distribution requirements](release.md#decisions-before-distribution).
 
@@ -37,6 +36,7 @@ The phase plans explain the work and the decisions behind the current scope.
 | [7. Multiple streams](phases/07-multiple-streams.md) | Isolate publishers and viewers by path. | Keep one publisher per path with [shared process and per-path limits](decisions/0016-multiple-streams.md). |
 | [8. LAN access, authentication and monitoring](phases/08-protected-access.md) | Add per-path grants, mutual TLS and progress logs. | Keep [one build](decisions/0017-protected-access.md) and plaintext loopback by default. |
 | [9. Audio](phases/09-audio.md) | Relay H.264 with [optional AAC-LC](decisions/0018-aac.md). | Keep one optional audio track after [playback, synchronization and recovery checks](benchmarks/phase-9.md). [Evaluate Opus](research/audio.md#opus) separately. |
+| [10. RTSP pull](phases/10-rtsp-pull.md) | Map trusted loopback or private IPv4 RTSP sources to local paths while keeping viewer grants. | [Reserve each path](decisions/0019-rtsp-pull.md) and retry failed connections. Use [sender reports by default](benchmarks/phase-10-pull.md) and allow an [arrival estimate per source](rtsp-pull.md#check-audio-synchronization). |
 
 ## How to read a phase plan
 

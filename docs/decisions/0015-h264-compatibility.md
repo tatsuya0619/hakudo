@@ -2,7 +2,7 @@
 
 **Accepted on 2027-01-02 JST** · [PR #3](https://github.com/tatsuya0619/hakudo/pull/3) · [Multiple streams](0016-multiple-streams.md)
 
-These decisions revise the input limits and compatibility guidance in [ADR 0006](0006-mvp-scope.md). The original benchmark settings remain in use. [ADR 0018](0018-aac.md) preserves the video contract and adds a separate audio payload type.
+These decisions revise the input limits and compatibility guidance in [ADR 0006](0006-mvp-scope.md). The original benchmark settings remain in use. [ADR 0018](0018-aac.md) preserves the video contract and adds a separate audio payload type. [ADR 0020](0020-h265.md) proposes H.265 as another choice for the video track.
 
 ## Context
 

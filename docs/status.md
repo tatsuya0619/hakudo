@@ -1,12 +1,18 @@
 # Project status
 
-**Hakudo is an experimental RTSP relay.** Build it from source to share multiple H.264 streams with optional [AAC audio](../README.md#publish-with-aac-audio) on the same host or over [mutually authenticated TLS on a controlled private LAN](protected-access.md). See the [source publication checks](release.md#source-publication), [current limits](relay.md), and [development priorities](roadmap.md#next-steps).
+**Hakudo is an experimental RTSP relay.** Build it from source to share multiple [H.264 or H.265 streams](relay.md#video-formats) with optional [AAC audio](../README.md#publish-with-aac-audio) on the same host or over [mutually authenticated TLS on a controlled private LAN](protected-access.md). See the [source publication checks](release.md#source-publication), [current limits](relay.md), and [development priorities](roadmap.md#next-steps).
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [verifies decoded audio and video in both modes](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
+## Phase 10, H.265 video
+
+The [H.265 implementation](phases/10-h265.md) is ready for review. Each path accepts one video track with optional AAC-LC. Pushed and pulled streams share the [same packet delivery code](decisions/0020-h265.md). Try the [mixed H.264 and H.265 example](../README.md#add-a-second-stream). Viewers must be able to decode the chosen format.
+
+The [loopback checks](benchmarks/phase-10-h265.md) covered ten encoder settings, two simultaneous codecs, open GOP recovery and protected playback with AAC from Hakudo and MediaMTX. A late joiner and an existing viewer recovering from loss decoded the expected frames through two relays. When MediaMTX replaced the source timestamps, [H.265 with B-frames and AAC failed the timing check](benchmarks/phase-10-h265.md#timing) in direct playback and with the default sender clock. Preserving the original timestamps or opting into `clock=arrival` passed on this network. The [limits](relay.md#video-formats) include fixed parameter sets and a single video layer. Real cameras and upstream LAN timing remain untested.
+
 ## Phase 10, RTSP pull
 
-The [pull implementation](phases/10-rtsp-pull.md) is ready for review. Use [`--pulls FILE`](rtsp-pull.md) to map a trusted RTSP source to a local path. The relay reserves each path, connects before any viewer arrives and retries after source loss. Viewers must reopen that path after it returns. Incoming client authentication stays in place. The outgoing connection uses plaintext RTSP on loopback or an isolated private IPv4 network.
+The [pull implementation](phases/10-rtsp-pull.md) merged in [PR #8](https://github.com/tatsuya0619/hakudo/pull/8). Use [`--pulls FILE`](rtsp-pull.md) to map a trusted RTSP source to a local path. The relay reserves each path, connects before any viewer arrives and retries after source loss. Viewers must reopen that path after it returns. Incoming client authentication stays in place. The outgoing connection uses plaintext RTSP on loopback or an isolated private IPv4 network.
 
 The [loopback checks](benchmarks/phase-10-pull.md) use Hakudo and MediaMTX as sources. They cover decoded H.264 with AAC, protected viewing and reconnects. The relay now limits [changes to A/V timing](benchmarks/phase-10-pull.md#when-the-source-clock-changes) for active pull viewers. Verify [the initial offset](rtsp-pull.md#check-audio-synchronization) with your source. A source that replaces the original timestamps can opt into `clock=arrival`. Other sources still use sender reports by default. We have not tested a physical camera or an upstream LAN connection.
 
@@ -66,7 +72,7 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Review the [pull design](decisions/0019-rtsp-pull.md) and [evidence](benchmarks/phase-10-pull.md). Choose a trusted camera for a compatibility check. Plan upstream authentication and encryption separately from [H.265](roadmap.md#next-steps).
+1. Review the [video design](decisions/0020-h265.md) and [playback results](benchmarks/phase-10-h265.md). Choose a trusted camera for a compatibility check. Plan upstream authentication and encryption separately.
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 

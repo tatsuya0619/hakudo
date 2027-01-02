@@ -30,4 +30,4 @@ Check a second server implementation, short upstream session timeouts, mixed pus
 
 ## Later
 
-The owner chose plaintext upstream RTSP on loopback and on explicitly configured private IPv4 networks. Use an isolated, trusted network. Upstream authentication and encryption need separate review. H.265 is the other part of Phase 10. UDP, discovery, transcoding and binary distribution remain separate decisions.
+The owner chose plaintext upstream RTSP on loopback and on explicitly configured private IPv4 networks. Use an isolated, trusted network. Upstream authentication and encryption need separate review. [H.265](10-h265.md) is the other part of Phase 10. UDP, discovery, transcoding and binary distribution remain separate decisions.

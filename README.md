@@ -1,6 +1,6 @@
 # Hakudo
 
-Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live H.264 streams with optional [AAC audio](#publish-with-aac-audio) over TCP without re-encoding. Give each publisher or [upstream RTSP source](#pull-an-rtsp-stream) its own path. Viewers choose a stream by opening its local URL.
+Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live [H.264 or H.265 streams](docs/relay.md#video-formats) with optional [AAC audio](#publish-with-aac-audio) over TCP without re-encoding. Give each publisher or [upstream RTSP source](#pull-an-rtsp-stream) its own path. Viewers choose a stream by opening its local URL.
 
 **Start with synthetic video on a single-user machine.** By default, Hakudo accepts unencrypted RTSP only on `127.0.0.1`. Any local process can publish or watch. For a controlled private LAN, [enable RTSPS with client certificates](docs/protected-access.md) and give each client permission to publish or watch specific paths. Read the [security policy](SECURITY.md) first. Recording and UDP remain outside the [supported scope](docs/relay.md).
 
@@ -19,7 +19,7 @@ git clone https://github.com/tatsuya0619/hakudo.git
 cd hakudo
 ```
 
-From the repository root, open the [development shell](docs/development.md#set-up-the-development-environment-with-nix). It provides [Blood 0.0.30](docs/development.md#install-blood-manually), Go, Python, OpenSSL, FFmpeg with `libx264`, and FFplay.
+From the repository root, open the [development shell](docs/development.md#set-up-the-development-environment-with-nix). It provides [Blood 0.0.30](docs/development.md#install-blood-manually), Go, Python, OpenSSL, FFmpeg with `libx264` and `libx265`, and FFplay.
 
 ```sh
 nix develop --no-update-lock-file
@@ -124,21 +124,20 @@ ffprobe -hide_banner -v error -rtsp_transport tcp \
   -of json rtsp://127.0.0.1:8554/sync
 ```
 
-Each publisher must send H.264. It can add one [AAC-LC track](docs/relay.md#aac-audio) at 44.1 or 48 kHz, mono or stereo. An unsupported track rejects the entire publication with RTSP 415. Viewers can select just one track with `-allowed_media_types video` or `-allowed_media_types audio` before the URL.
+Each publisher sends one video track, either H.264 or H.265 (HEVC). It can add one [AAC-LC track](docs/relay.md#aac-audio) at 44.1 or 48 kHz, mono or stereo. An unsupported track rejects the entire publication with RTSP 415. Viewers can select just one track with `-allowed_media_types video` or `-allowed_media_types audio` before the URL.
 
 ### Add a second stream
 
-Keep Hakudo running. In another terminal with FFmpeg, publish a smaller, mirrored test pattern on the same port.
+Keep Hakudo running. Run this H.265 publisher alongside the H.264 example. It sends a smaller, mirrored test pattern on a second path using the same port.
 
 ```sh
 ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=640x360:rate=30 -vf hflip \
-  -frames:v 2250 -an -c:v libx264 -threads 1 -preset veryfast \
-  -b:v 1M -maxrate 1M -bufsize 1M -g 60 -sc_threshold 0 \
-  -x264-params slices=1:open-gop=0 \
+  -frames:v 2250 -an -c:v libx265 -threads 1 -preset veryfast -pix_fmt yuv420p -g 60 \
+  -x265-params pools=none:frame-threads=1:scenecut=0:open-gop=0 \
   -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/floor/camera-2
 ```
 
-Open the second URL in another terminal with FFplay.
+Open the second URL in another terminal with FFplay. The viewer needs an HEVC decoder. Hakudo forwards the encoded video, so an H.264-only player cannot watch this path.
 
 ```sh
 ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/floor/camera-2
@@ -150,7 +149,7 @@ If you see no video, check the [publishing and playback steps](docs/development.
 
 ## Pull an RTSP stream
 
-If a camera or server already publishes H.264, Hakudo can connect to it and share one upstream connection among viewers. Use a trusted source on loopback or an isolated private network. The upstream connection is **unencrypted and unauthenticated**, even when viewers use RTSPS.
+If a camera or server already serves [H.264 or H.265](docs/relay.md#video-formats), Hakudo can connect to it and share one upstream connection among viewers. Use a trusted source on loopback or an isolated private network. The upstream connection is **unencrypted and unauthenticated**, even when viewers use RTSPS.
 
 For a source running on port 9554, map its `/source` stream to the local path `/front`.
 
@@ -166,8 +165,8 @@ Hakudo uses sender reports to synchronize audio and video by default. If the sou
 
 ## What we tested
 
+- The [H.265 checks](docs/benchmarks/phase-10-h265.md) cover joining an open GOP, recovering after packet loss and decoding HEVC with AAC through two relays.
 - The [RTSP pull checks](docs/benchmarks/phase-10-pull.md) cover Hakudo and MediaMTX as sources, protected viewing and recovery after source loss.
-
 - The [audio checks](docs/benchmarks/phase-9.md) cover H.264 with AAC, late joins, loss, reconnection, and audio and video synchronization.
 - The [protected access checks](docs/benchmarks/phase-8.md) cover client identity, per-path permissions, frame progress and the cost of TLS on loopback.
 - We [checked simultaneous playback](docs/benchmarks/phase-7.md) and measured the cost of serving 1,000 local viewers on one path or 100 paths. The load test uses [higher connection and process limits](docs/development.md#set-connection-and-memory-limits).
@@ -191,7 +190,9 @@ work=$(mktemp -d)
   python3 -B experiments/phase3/multistream.py "$work/multiple" \
     --references "$work/playback/result.json" "$work/defaults/result.json" &&
   python3 -B experiments/phase8/playback.py "$work/protected" --reference "$work/defaults/result.json" &&
-  python3 -B experiments/phase10/playback.py "$work/pull" --tls
+  python3 -B experiments/phase10/playback.py "$work/pull" --tls &&
+  python3 -B experiments/phase10/open_gop.py "$work/open-gop" &&
+  python3 -B experiments/phase10/playback.py "$work/hevc" --tls --codec h265
 ```
 
 [Development guide](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Instructions for agents](AGENTS.md)

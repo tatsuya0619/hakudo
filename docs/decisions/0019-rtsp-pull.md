@@ -1,6 +1,6 @@
 # ADR 0019. Give each configured RTSP source a reserved path
 
-**Scope agreed on 2027-01-02 JST, implementation proposed for review** · [Plan](../phases/10-rtsp-pull.md) · [Protocol observations](../research/rtsp-pull.md) · [Checks](../benchmarks/phase-10-pull.md)
+**Accepted on 2027-01-02 JST** · [PR #8](https://github.com/tatsuya0619/hakudo/pull/8) · [Plan](../phases/10-rtsp-pull.md) · [Protocol observations](../research/rtsp-pull.md) · [Checks](../benchmarks/phase-10-pull.md)
 
 ## Context
 
@@ -10,7 +10,7 @@ Some cameras serve RTSP to clients that connect to them. Until now, a publisher 
 
 Accept an explicit [startup file](../rtsp-pull.md) with one local path and one numeric RTSP URL per row. The owner approved an optional playback clock per row for sources that lose the original timing. Permit plaintext RTSP 1.0 over interleaved TCP on loopback or an isolated private IPv4 network. The owner deferred upstream credentials and encryption to a separate PR. Keep existing [client certificates and permissions](0017-protected-access.md), [video](0015-h264-compatibility.md) and [audio](0018-aac.md) limits.
 
-## Proposal
+## Decision
 
 - Connect at startup and keep one connection per mapping independent of the number of viewers. A protected listener requires a view grant for each local path. An operator controls the source file. Clients cannot request a new upstream URL.
 - Store the mapping, retry timer and negotiation state in a [pull table](../../server/pull.blood). The first entries in the [path table](../../server/paths.blood) belong to these mappings until shutdown. Reserve a connection slot and charge the process and stream budgets before announcing readiness. An offline source still consumes its reservation.
@@ -48,4 +48,4 @@ Automatic switching based on an apparent offset would also affect correctly time
 
 A wrong initial offset can persist. A genuine change above the limit also needs a new viewer session to take effect. A source that preserves a reliable publisher time can avoid the [initial error](../research/rtsp-pull.md#where-the-two-clocks-come-from).
 
-Every configured source uses bandwidth even when nobody is watching. Adjust connection and memory limits for viewers and other publishers. Changing the mappings requires a restart. A failure on one path leaves other paths running. Client TLS ends at the relay, so the upstream network and the camera must both be trusted. Physical camera compatibility, authenticated sources, H.265 and on-demand pulls need separate evaluation.
+Every configured source uses bandwidth even when nobody is watching. Adjust connection and memory limits for viewers and other publishers. Changing the mappings requires a restart. A failure on one path leaves other paths running. Client TLS ends at the relay, so the upstream network and the camera must both be trusted. Physical camera compatibility, authenticated sources and on-demand pulls need separate evaluation. [ADR 0020](0020-h265.md) proposes H.265 support and explains how a relay handles an open GOP.
