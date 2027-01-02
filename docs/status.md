@@ -42,7 +42,7 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Review the [Blood upgrade](benchmarks/blood-0-0-30.md) before deciding whether to start [Phase 8](roadmap.md#next-steps). Keep the listener on loopback pending a review of access rules and transport protection. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
+1. [Phase 8](phases/08-protected-access.md) follows the [Blood upgrade](benchmarks/blood-0-0-30.md). Review the client identity, permissions, transport and monitoring checks before moving on. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 

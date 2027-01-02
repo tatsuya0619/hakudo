@@ -16,7 +16,7 @@ The order below is agreed. Each phase starts with its own plan and ends with a r
 
 | Phase | What changes | What to verify before moving on |
 | --- | --- | --- |
-| 8. LAN access, authentication and monitoring | Keep loopback as the default. Define who may publish and watch each path, how to protect credentials and traffic, and which per-path counters to expose. | Review access control and transport security before enabling off-host use. Test allowed and denied clients and check that operators can identify a stalled path without sensitive log data. |
+| [8. LAN access, authentication and monitoring](phases/08-protected-access.md) | Keep loopback as the default. Define who may publish and watch each path, how to protect credentials and traffic, and which per-path counters to expose. | Review access control and transport security before enabling off-host use. Test allowed and denied clients and check that operators can identify a stalled path without sensitive log data. |
 | 9. Audio | Relay audio alongside H.264. Start with AAC and evaluate Opus. Give each track its own RTP and RTCP state. | Test audio and video together on join, after loss and on reconnect. Measure synchronization and drift over a long run. Keep video-only playback working. |
 | 10. RTSP pull and H.265 | Let Hakudo connect to an upstream RTSP source. Evaluate H.265 forwarding separately from the new source mode. | Test upstream loss and reconnect, then verify H.265 decoding and H.264 compatibility independently. Reassess scope and operating limits. |
 
