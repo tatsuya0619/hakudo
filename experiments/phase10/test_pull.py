@@ -155,7 +155,7 @@ class PullTests(unittest.TestCase):
             viewer.expect(rtp(1))
             audio.expect(sample)
 
-    def test_later_audio_clock_correction_reaches_a_paired_viewer(self):
+    def test_paired_viewer_tracks_small_corrections_without_following_clock_jumps(self):
         def report(channel, ssrc, seconds, tick):
             return block(channel, struct.pack("!BBHIQIII", 128, 200, 6, ssrc, seconds << 32, tick, 1, 2))
 
@@ -175,14 +175,29 @@ class PullTests(unittest.TestCase):
             viewer.setup(False)
             viewer.call("SETUP", track="/trackID=1", fields=TCP + "2-3\r\n")
             viewer.call("PLAY")
-            self.camera.sendall(report(4, SSRC, 100, 0) + report(11, SSRC + 1, 100, 0))
-            self.assertAlmostEqual(audio_offset(viewer), 0, delta=1)
+            start = 1200
+            self.camera.sendall(report(4, SSRC, 100, 0) + report(11, SSRC + 1, 100, start))
+            last = audio_offset(viewer)
+            self.assertAlmostEqual(last, start, delta=1)
             sample = rtp(1, b"\x00\x10\x00\x18abc", payload_type=97, ssrc=SSRC + 1, timestamp=1024)
-            self.camera.sendall(report(11, SSRC + 1, 110, 480434) + block(3, rtp(1)) + block(10, sample))
-            for channel in (0, 2):
+            self.camera.sendall(block(3, rtp(1)) + block(10, sample))
+            for channel, packet in ((0, rtp(1)), (2, sample)):
                 viewer.channel = channel
-                viewer.read_block()
-            self.assertAlmostEqual(audio_offset(viewer), 434, delta=1)
+                data = viewer.read_block()
+                self.assertEqual((data[:8], data[12:]), (packet[:8], packet[12:]))
+
+            # Reproduce the 452 ms discontinuity and the 9 ms adjustment seen on loopback.
+            for seconds, change in ((110, 21714), (120, -21714)):
+                tick = start + (seconds - 100) * 48000 + change
+                self.camera.sendall(report(11, SSRC + 1, seconds, tick))
+                self.assertAlmostEqual(audio_offset(viewer), start, delta=1)
+
+            self.camera.sendall(report(11, SSRC + 1, 130, start + 30 * 48000 + 434))
+            for _ in range(6):
+                current = audio_offset(viewer)
+                self.assertLessEqual(abs(current - last), 96 + 2)  # 2 ms plus rounding at both ends
+                last = current
+            self.assertAlmostEqual(last, start + 434, delta=1)
 
     def test_setup_validates_session_and_remapped_pairs_before_play(self):
         self.start()
