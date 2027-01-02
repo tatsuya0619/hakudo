@@ -101,7 +101,7 @@ priv fn receive(mut p: Peer) needs { OpenSsl, std.sys.Net } {
     if room == 0 { return }
     if p.tls.handle is .Some(handle) { receive_tls(mut p, handle); return }
     match (try std.sys.Net.recv_upto(p.fd, mut p.rx.bytes, room)) {
-        .Ok(0) => after_writes(mut p, "eof"),
+        .Ok(0) => if p.pull { terminate(mut p, "eof") } else { after_writes(mut p, "eof") },
         .Ok(n) => p.received += n,
         .Err(e) => if !(e.kind is .WouldBlock) { terminate(mut p, "read_error") },
     }
@@ -221,7 +221,8 @@ priv fn check_timeout(mut p: Peer, mut b: Budget, l: Limits, now: u64) {
         }
     }
     if now >= p.session.until {
-        let reason = if is_source(p.session) { "publisher_timeout" }
+        let reason = if p.pull && p.session.cseq.is_none() { "connect_timeout" }
+            else if is_source(p.session) { "publisher_timeout" }
             else if p.session.stage is .Idle { "request_timeout" }
             else { "session_timeout" }
         terminate(mut p, reason)

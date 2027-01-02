@@ -63,7 +63,7 @@ priv fn pull_target(remote: PullEndpoint, base: str, control: str) -> Option<str
         if control.contains(":") { return .None }
         let end = base.find_from("?", 0) ?? base.len()
         let root = base[..end]
-        if root.ends_with("/") { "$root$control" } else { "$root/$control" }
+        if root.ends_with("/") || control.starts_with("?") { "$root$control" } else { "$root/$control" }
     }
     let target = pull_endpoint(value)?
     if target.ip != remote.ip || target.port != remote.port { return .None }

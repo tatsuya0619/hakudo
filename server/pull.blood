@@ -17,7 +17,9 @@ priv fn pull_cost(l: Limits) -> u64 {
 priv fn reserve_pulls(mut b: Budget, l: Limits) -> bool {
     if l.pull_count == 0 { return true }
     if source_cost(l) + 2 * queue_cost(l) + packet_cost(14) > l.stream_bytes { return false }
-    reserve(mut b, l, pull_cost(l), false)
+    let cost = pull_cost(l)
+    if !fits(b, l, cost + connection_cost(l), false) { return false }
+    reserve(mut b, l, cost, false)
 }
 
 priv fn install_pulls(mut r: Relay, l: Limits, move specs: Vec<PullSpec>) {

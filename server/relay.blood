@@ -25,6 +25,11 @@ priv fn refuse(move fd: std.os.Fd, mut stats: Stats, reason: str) needs { std.sy
     log_line(mut stats, "event=refused reason=$reason")
 }
 
+priv fn connection_cost(l: Limits) -> u64 {
+    let tls = if l.access.listen.is_empty() { 0u64 } else { TLS_PEER_BYTES + TLS_HANDSHAKE_BYTES }
+    queue_cost(l) + input_cost(l) + CONTROL_BYTES + tls
+}
+
 priv fn accept_turn(mut r: Relay, listener: std.os.Fd, l: Limits)
     needs { OpenSsl, std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
     for _i in 0u64..16 {
@@ -47,8 +52,7 @@ priv fn accept_turn(mut r: Relay, listener: std.os.Fd, l: Limits)
             let set = try std.os.set_option(fd, std.os.SOL_SOCKET, std.os.SO_SNDBUF, l.send_buffer.to_i32())
             if set.is_err() { refuse(move fd, mut r.stats, "send_buffer"); continue }
         }
-        let secure = if r.context.is_some() { TLS_PEER_BYTES + TLS_HANDSHAKE_BYTES } else { 0u64 }
-        let cost = queue_cost(l) + input_cost(l) + CONTROL_BYTES + secure
+        let cost = connection_cost(l)
         if !reserve(mut r.budget, l, cost, false) {
             refuse(move fd, mut r.stats, "memory_limit")
             continue

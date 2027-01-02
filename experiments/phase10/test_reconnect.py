@@ -41,7 +41,6 @@ class PullReconnect(unittest.TestCase):
         other.send(rtp(21, DELTA))
         steady.expect(rtp(21, DELTA))
 
-        # Leave the source offline for one retry. Its slot still counts against the limit.
         self.assertEqual(wait_for(edge, "pull_retry", 2)["pull"], "1")
         pending = self.client(port, "/steady")
         pending.call("OPTIONS")

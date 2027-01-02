@@ -35,7 +35,7 @@ priv fn pull_request(c: PullClient, url: str, s: Session, n: u64) -> str {
     if c.step is .Describe { line.push("Accept: application/sdp\r\n") }
     if c.step is .Video | .Audio {
         let pair = if c.step is .Video { "0-1" }
-            else if s.video is .Some(video) && video.rtp <= 3 && video.rtcp >= 2 { "4-5" }
+            else if s.video is .Some(video) && video.rtp <= 3 && video.rtcp >= 2 { "6-7" }
             else { "2-3" }
         line.push("Transport: RTP/AVP/TCP;unicast;interleaved=$pair\r\n")
     }

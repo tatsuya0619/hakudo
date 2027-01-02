@@ -43,9 +43,14 @@ test "pull controls honor the description base and stay on the configured origin
 }
 
 test "a remapped upstream video pair keeps the next SETUP disjoint" {
-    let s = Session { until: 1, id: "abc", video: .Some(Channels { rtp: 2, rtcp: 3 }) }
-    let client = PullClient { step: .Audio, audio: "rtsp://10.1.1.1/live/audio" }
-    let request = pull_request(client, "", s, 3)
-    assert request.starts_with("SETUP rtsp://10.1.1.1/live/audio RTSP/1.0\r\nCSeq: 3\r\n")
-    assert request.contains("Session: abc\r\n") && request.ends_with("interleaved=4-5\r\n\r\n")
+    let client = PullClient { step: .Audio, audio: "rtsp://127.0.0.1/live/trackID=1" }
+    for first in [1u8, 2, 3] {
+        let video = Channels { rtp: first, rtcp: first + 1 }
+        let s = Session { until: 1, id: "abc", video: .Some(video) }
+        let request = pull_request(client, "", s, 3)
+        assert request.starts_with("SETUP rtsp://127.0.0.1/live/trackID=1 RTSP/1.0\r\nCSeq: 3\r\n")
+        assert request.contains("Session: abc\r\n")
+        let head = parse_request(request)
+        assert head.status == 200 && (head.rtcp < video.rtp || head.rtp > video.rtcp)
+    }
 }

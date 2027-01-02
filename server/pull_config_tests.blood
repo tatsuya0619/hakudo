@@ -25,9 +25,11 @@ test "pull requests stay on the configured endpoint" {
     let .Some(remote) = pull_endpoint("rtsp://172.16.8.1:554/live?cam=1") else { assert false; return }
     assert pull_target(remote, remote.url, "*") == .Some(remote.url.clone())
     assert pull_target(remote, remote.url, "trackID=2") == .Some("rtsp://172.16.8.1:554/live/trackID=2")
+    assert pull_target(remote, remote.url, "?track=1") == .Some("rtsp://172.16.8.1:554/live?track=1")
     assert pull_target(remote, remote.url, "/channels/01") == .Some("rtsp://172.16.8.1:554/channels/01")
     let url = "rtsp://172.16.8.1/game/"
     assert pull_target(remote, remote.url, url) == .Some(url.clone())
+    assert pull_target(remote, url, "?track=2") == .Some("rtsp://172.16.8.1/game/?track=2")
     assert pull_target(remote, url, "streamid=1") == .Some("rtsp://172.16.8.1/game/streamid=1")
     for bad in ["rtsp://172.16.8.1:555/else", "rtsp://10.0.0.1/x", "rtsps://172.16.8.1/y",
         "//10.0.0.1/live", "/../../channel", "trackID=1\r\nX: test", "bad%", "bad%Z1", "bad#frag"] {
