@@ -52,6 +52,21 @@ priv fn find_path(paths: Vec<PathState>, name: str) -> u64 {
     UNBOUND
 }
 
+priv fn new_path(l: Limits, move publication: Publication) -> PathState {
+    let base = source_cost(l)
+    PathState {
+        source: Source { path: move publication }, frame: new_frame(l), audio: new_audio_group(l),
+        charged: base, prepaid: base + frame_reserve(l),
+    }
+}
+
+priv fn add_member(mut path: PathState, mut b: Budget, queue: u64) {
+    path.members += 1
+    path.charged += queue
+    path.prepaid += queue
+    b.peak_stream = std.num.max(b.peak_stream, path.charged)
+}
+
 priv fn attach(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
     index: u64, move publication: Publication) -> str {
     let slot = index
@@ -65,20 +80,14 @@ priv fn attach(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
         if !reserve(mut b, l, charge, false) { return "process_limit" }
         slot = paths.len()
         assert slot < l.path_slots
-        paths.push(PathState {
-            source: Source { path: move publication }, frame: new_frame(l), audio: new_audio_group(l),
-            charged: base, prepaid: base + covered,
-        })
+        paths.push(new_path(l, move publication))
     } else {
         let room = std.num.max(minimum, paths[slot].source.peak_cost)
         if queue + room > l.stream_bytes - paths[slot].charged { return "stream_limit" }
         if publication.owner != 0 { paths[slot].source.path = move publication }
     }
     p.slot = slot
-    paths[slot].members += 1
-    paths[slot].charged += queue
-    paths[slot].prepaid += queue
-    b.peak_stream = std.num.max(b.peak_stream, paths[slot].charged)
+    add_member(mut paths[slot], mut b, queue)
     ""
 }
 
@@ -89,6 +98,10 @@ priv fn open_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: L
     let slot = if req.method == "ANNOUNCE" || req.method == "DESCRIBE" {
         find_path(paths, req.path)
     } else { UNBOUND }
+    if req.method == "ANNOUNCE" && slot < l.pull_count {
+        reason = "pull_reserved"
+        return 455
+    }
     let status = if slot != UNBOUND && paths[slot].source.path.owner != 0 {
         transition(mut p.session, mut paths[slot].source.path, p.token, req, body, mut reason, l.access.listen)
     } else {

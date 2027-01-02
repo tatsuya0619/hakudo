@@ -1,7 +1,7 @@
 namespace hakudo
 
 @derive(Copy)
-priv enum PullStep { Retry, Connecting, Describe, Video, Audio, Play, Streaming, Keepalive }
+priv enum PullStep { Retry, Connecting, Describe, Video, Audio, Play, Streaming, Keepalive, Teardown }
 
 priv const DEFAULT_KEEPALIVE: u64 = 30 * SECOND
 
@@ -27,6 +27,7 @@ priv fn pull_request(c: PullClient, url: str, s: Session, n: u64) -> str {
         .Audio => "SETUP ${c.audio}",
         .Play => "PLAY ${c.aggregate}",
         .Keepalive => "OPTIONS ${c.aggregate}",
+        .Teardown => "TEARDOWN ${c.aggregate}",
         _ => { assert false; return "" },
     }
     line.push(" RTSP/1.0\r\nCSeq: $n\r\nUser-Agent: Hakudo\r\n")
@@ -89,7 +90,7 @@ priv fn pull_reply(mut p: Peer, mut pull: Pull, mut src: Source, mut b: Budget, 
     head: PullResponse, size: u64, now: u64) -> str needs { std.sys.Random } {
     p.status = head.status
     let step = pull.client.step
-    if step is .Streaming | .Connecting | .Retry || p.session.cseq != .Some(head.cseq) { return "pull_sequence" }
+    if step is .Streaming | .Connecting | .Retry | .Teardown || p.session.cseq != .Some(head.cseq) { return "pull_sequence" }
     if head.status != 200 { return "pull_status" }
     if !(step is .Keepalive) && p.q.count != 0 { return "pull_sequence" }
     if step is .Describe {

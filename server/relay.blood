@@ -39,7 +39,7 @@ priv fn accept_turn(mut r: Relay, listener: std.os.Fd, l: Limits)
                 return
             },
         }
-        if r.peers.len() >= l.connections {
+        if r.peers.len() - r.outbound >= l.connections - l.pull_count {
             refuse(move fd, mut r.stats, "connection_limit")
             continue
         }
@@ -155,6 +155,12 @@ priv fn reap(mut r: Relay, l: Limits, now: u64) needs { OpenSsl, std.os.Libc, st
             continue
         }
         let ended = p.token == r.paths[slot].source.path.owner
+        let upstream = p.pull
+        if upstream {
+            r.outbound -= 1
+            if r.paths[slot].source.frames > 0 { r.pulls[slot].delay = SECOND }
+            if r.stopping == 0 { retry_pull(mut r, slot, now, p.reason) }
+        }
         let local = path_budget(r.budget, r.paths[slot])
         release_peer(move p, mut r.poll, mut local, l, now, mut r.stats)
         settle(mut r.budget, mut r.paths[slot], local)
@@ -162,7 +168,12 @@ priv fn reap(mut r: Relay, l: Limits, now: u64) needs { OpenSsl, std.os.Libc, st
             end_source(mut r, slot)
             i = 0
         }
-        detach(mut r, slot, l)
+        if upstream {
+            let restored = reserve(mut r.budget, l, pull_attempt_cost(l), false)
+            assert restored
+        } else {
+            detach(mut r, slot, l)
+        }
     }
     if before != 0 && r.peers.len() == 0 { log_totals(mut r.stats, "idle", r.budget) }
 }
@@ -224,6 +235,9 @@ priv fn read_ready(mut r: Relay, l: Limits, now: u64)
             check_timeout(mut r.peers[i], mut local, l, now)
             settle(mut r.budget, mut r.paths[slot], local)
         } else { check_timeout(mut r.peers[i], mut r.budget, l, now) }
+        if r.peers[i].pull && r.peers[i].reason.is_empty() {
+            advance_pull(mut r.peers[i], mut r.pulls[slot], mut r.budget, l, now)
+        }
         if !r.peers[i].reason.is_empty() {
             finish_pending_read(mut r.peers[i])
             continue
@@ -355,6 +369,7 @@ priv fn write_ready(mut r: Relay, l: Limits, now: u64)
             write_turn(mut r.peers[i], mut r.poll, mut r.budget, l, b"", now)
             continue
         }
+        if r.peers[i].pull && r.pulls[slot].client.step is .Connecting { continue }
         let local = path_budget(r.budget, r.paths[slot])
         let done = write_path(mut r.peers[i], mut r.paths[slot], mut r.poll, mut local, l, now, mut work)
         settle(mut r.budget, mut r.paths[slot], local)
@@ -384,6 +399,9 @@ priv fn write_ready(mut r: Relay, l: Limits, now: u64)
 
 priv fn wait_ns(r: Relay, l: Limits, now: u64) -> u64 {
     let next = if r.stopping != 0 { r.stopping } else { now + SECOND }
+    if r.stopping == 0 {
+        for pull in r.pulls { next = std.num.min(next, pull.client.at) }
+    }
     for slot in 0u64..r.paths.len() {
         if ready_media(r.paths[slot]) { return 0 }
         let at = r.paths[slot].source.health_at
@@ -412,11 +430,18 @@ priv fn run_loop(mut r: Relay, l: Limits, listener: std.os.Fd, signals: std.sys.
                 if std.sys.Signals.try_recv(signals)? is .Some(_) && r.stopping == 0 {
                     std.sys.Poll.deregister_fd(mut r.poll, listener.borrow())?
                     r.stopping = now + std.num.min(l.queue_ns, 250 * MS)
-                    for j in 0u64..r.peers.len() { after_writes(mut r.peers[j], "shutdown") }
+                    for j in 0u64..r.peers.len() {
+                        let slot = r.peers[j].slot
+                        if r.peers[j].pull && r.pulls[slot].client.step is .Streaming && r.peers[j].q.count == 0 {
+                            ask_upstream(mut r.peers[j], mut r.pulls[slot], mut r.budget, l, .Teardown, now)
+                        }
+                        after_writes(mut r.peers[j], "shutdown")
+                    }
                 }
             } else { dispatch(mut r, event) }
         }
         if r.stopping != 0 && now >= r.stopping { break }
+        if r.stopping == 0 { start_pulls(mut r, l, now) }
         read_ready(mut r, l, now)
         write_ready(mut r, l, std.sys.Clock.now())
         reap(mut r, l, std.sys.Clock.now())
@@ -426,18 +451,21 @@ priv fn run_loop(mut r: Relay, l: Limits, listener: std.os.Fd, signals: std.sys.
 }
 
 priv fn finish(move r: Relay, l: Limits) needs { OpenSsl, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
-    for i in 0u64..r.peers.len() { terminate(mut r.peers[i], "shutdown") }
     let now = std.sys.Clock.now()
+    r.stopping = now
+    for i in 0u64..r.peers.len() { terminate(mut r.peers[i], "shutdown") }
     reap(mut r, l, now)
-    assert r.peers.len() == 0 && r.paths.len() == 0
+    assert r.peers.len() == 0 && r.outbound == 0 && r.paths.len() == l.pull_count
     let Relay { peers, paths, budget, poll, stats, .. } = move r
     Vec.drain_with(move peers) { move p => release_peer(move p, mut poll, mut budget, l, now, mut stats) }
     Vec.drain_with(move paths) { move path =>
+        assert path.members == 1 && path.source.path.owner == 0
+        assert path.charged == source_cost(l) + queue_cost(l)
         close_frames(move path, mut budget)
     }
     if (try std.sys.Poll.close(mut poll)).is_err() { log_line(mut stats, "event=error reason=poll_close") }
     refund(mut budget, source_cost(l), true)
-    refund(mut budget, slot_cost(l) + startup_cost(l), false)
+    refund(mut budget, slot_cost(l) + startup_cost(l) + pull_cost(l), false)
     log_totals(mut stats, "stopped", budget)
     assert budget.refs == 0 && budget.queued == 0 && budget.bodies == 0
     assert budget.total == 0 && budget.stream == 0

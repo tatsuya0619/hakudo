@@ -1,0 +1,101 @@
+namespace hakudo
+
+priv const PULL_CONTROL_BYTES: u64 = 4096
+
+priv fn pull_attempt_cost(l: Limits) -> u64 {
+    input_limit(l) + l.sdp_bytes + queue_cost(l) + PULL_CONTROL_BYTES
+}
+
+priv fn pull_cost(l: Limits) -> u64 {
+    if l.pull_count == 0 { return 0 }
+    let metadata = 8 * PULL_URI_BYTES + 1024
+    let per_path = source_cost(l) + frame_reserve(l) + pull_attempt_cost(l) + metadata
+    let table = allocated_slots<Pull>(l.pull_count) * std.mem.size_of<Pull>()
+    table + l.pull_count * per_path - source_cost(l)
+}
+
+priv fn reserve_pulls(mut b: Budget, l: Limits) -> bool {
+    if l.pull_count == 0 { return true }
+    if source_cost(l) + 2 * queue_cost(l) + packet_cost(14) > l.stream_bytes { return false }
+    reserve(mut b, l, pull_cost(l), false)
+}
+
+priv fn install_pulls(mut r: Relay, l: Limits, move specs: Vec<PullSpec>) {
+    if l.pull_count == 0 { return }
+    r.pulls = Vec.with_capacity<Pull>(l.pull_count)
+    Vec.drain_with(move specs) { move spec =>
+        let path = new_path(l, Publication { name: spec.name.clone(), path_id: spec.path_id })
+        add_member(mut path, mut r.budget, queue_cost(l))
+        r.paths.push(move path)
+        r.pulls.push(Pull { spec: move spec })
+    }
+}
+
+priv fn retry_pull(mut r: Relay, slot: u64, now: u64, reason: str) needs { std.os.Libc } {
+    let delay = r.pulls[slot].delay
+    r.pulls[slot].client = PullClient { at: now + delay }
+    r.pulls[slot].delay = std.num.min(30 * SECOND, delay * 2)
+    log_line(mut r.stats, "event=pull_retry pull=${slot + 1} reason=$reason delay_ms=${delay / MS}")
+}
+
+priv fn connect_pull(mut r: Relay, l: Limits, slot: u64, now: u64)
+    needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let remote = r.pulls[slot].spec.endpoint
+    let addr = std.sys.SocketAddr.v4(remote.ip, remote.port)
+    let result = try std.sys.Net.connect_start(addr)
+    let start = match move result {
+        .Ok(value) => move value,
+        .Err(_) => { retry_pull(mut r, slot, now, "connect"); return },
+    }
+    let pending = false
+    let fd = match move start {
+        .Connected { fd } => move fd,
+        .InProgress { fd } => { pending = true; move fd },
+    }
+    let token = r.stats.accepted + 2
+    let flags = if pending { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable) }
+    let reg = try std.sys.Poll.register_fd(mut r.poll, fd.borrow(), std.sys.Token { raw: token }, flags)
+    if reg.is_err() {
+        std.sys.Net.close_quiet(move fd)
+        retry_pull(mut r, slot, now, "poll_register")
+        return
+    }
+    let q = new_queue(l)
+    q.control_room = PULL_CONTROL_BYTES.to_u16()
+    let rx = Input { bytes: budgeted_buffer(input_limit(l) + l.sdp_bytes) }
+    let peer = Peer {
+        fd: move fd, token, port: 0, slot, pull: true, rx, q: move q,
+        session: Session { until: now + l.request_ns },
+    }
+    if pending {
+        peer.watch = .Write
+        r.pulls[slot].client = PullClient { step: .Connecting, at: std.u64.MAX }
+    } else {
+        ask_upstream(mut peer, mut r.pulls[slot], mut r.budget, l, .Describe, now)
+    }
+    r.peers.push(move peer)
+    r.stats.accepted += 1
+    r.outbound += 1
+    log_line(mut r.stats, "event=accepted token=$token port=0 pull=${slot + 1}")
+}
+
+priv fn start_pulls(mut r: Relay, l: Limits, now: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let started = 0u64
+    for i in 0u64..r.pulls.len() {
+        if !(r.pulls[i].client.step is .Retry) || now < r.pulls[i].client.at { continue }
+        connect_pull(mut r, l, i, now)
+        started += 1
+        if started == 16 { break }
+    }
+}
+
+priv fn advance_pull(mut p: Peer, mut pull: Pull, mut b: Budget, l: Limits, now: u64) needs { std.sys.Net } {
+    if pull.client.step is .Connecting {
+        if !p.writable { return }
+        if (try std.sys.Net.connect_finish(p.fd)).is_err() { terminate(mut p, "connect"); return }
+        ask_upstream(mut p, mut pull, mut b, l, .Describe, now)
+    } else if now >= pull.client.at {
+        if pull.client.step is .Keepalive { terminate(mut p, "keepalive_timeout"); return }
+        ask_upstream(mut p, mut pull, mut b, l, .Keepalive, now)
+    }
+}

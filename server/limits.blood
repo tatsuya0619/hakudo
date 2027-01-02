@@ -7,6 +7,8 @@ priv const MAX_RTP_BYTES: u64 = 1472
 priv struct Limits {
     port: u16 = 8554,
     access: AccessOptions = AccessOptions {},
+    pull_file: str = "",
+    pull_count: u64 = 0,
     origin: str = "",
     grants: Vec<Grant> = [],
     connections: u64 = 1024,
@@ -42,13 +44,14 @@ priv fn usage() -> str {
     text.push("       [--stream-bytes 33554432] [--process-bytes 67108864]\n")
     text.push("       [--header-bytes 16384] [--sdp-bytes 65536] [--rtp-bytes ${MAX_RTP_BYTES}] [--rtcp-bytes 4096]\n")
     text.push("       [--request-ms 5000] [--publisher-ms 10000] [--session-ms 60000]\n")
-    text.push("       [--health-ms 0]\n")
+    text.push("       [--health-ms 0] [--pulls FILE]\n")
     text.push("       [--listen IP --tls-cert FILE --tls-key FILE --client-ca FILE --grants FILE]\n")
     text.push("Default: RTSP/TCP on 127.0.0.1 only. Use --port 0 to select a free port.\n")
     text.push("For RTSPS supply all five access options. IP must be 127.0.0.1 or a private LAN IPv4 address.\n")
     text.push("Use a server certificate for IP, its key and a client CA in PEM format. RTSPS requires --resync 0.\n")
     text.push("Grant rows: numeric-id /path publish|view lowercase-client-cert-sha256\n")
-    text.push("--max-connections counts all publishers, viewers and pending connections (default 1024).\n")
+    text.push("Pull rows: /local-path rtsp://IP[:port]/remote-path. No credentials. Use loopback or an isolated private LAN.\n")
+    text.push("--max-connections counts publishers, viewers, pending connections and one slot per pull (default 1024).\n")
     text.push("The soft file descriptor limit minus 16 caps connections. Memory may limit them further.\n")
     text.push("--stream-bytes limits each path. --process-bytes covers all paths and pending connections.\n")
     text.push("Both must be positive and at most 1 GiB. The path limit cannot exceed the process limit.\n")
@@ -97,7 +100,9 @@ priv fn settings(args: Vec<str>, fds: u64) -> Option<Limits> {
     let n: u64 = 0
     while n < args.len() {
         if n + 1 == args.len() { return .None }
-        if !set_access(mut result.access, args[n], args[n + 1]) {
+        if args[n] == "--pulls" {
+            if !set_once(mut result.pull_file, args[n + 1]) { return .None }
+        } else if !set_access(mut result.access, args[n], args[n + 1]) {
             let parsed: Option<u64> = try std.num.parse_u64(args[n + 1])
             let value = parsed?
             if !configure(mut result, args[n], value) { return .None }
