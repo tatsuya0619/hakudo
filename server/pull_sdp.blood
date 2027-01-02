@@ -13,7 +13,7 @@ priv fn pull_sdp_ip(address: str) -> bool {
 }
 
 priv fn pull_control(mut target: str, value: str, session: bool) -> bool {
-    if !target.is_empty() || value.is_empty() || value.len() > 2048
+    if !target.is_empty() || value.is_empty() || value.len() > PULL_URI_BYTES
         || value.contains(" ") || value.contains("\t") || (!session && value == "*") { return false }
     target = value.clone()
     true

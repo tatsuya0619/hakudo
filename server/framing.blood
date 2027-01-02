@@ -20,6 +20,7 @@ priv fn negotiated_block(s: Session, channel: u8) -> Option<Block> {
 priv enum Message {
     Need,
     Request { head: Request, size: u64 },
+    Reply { head: PullResponse, size: u64 },
     Block { kind: Block, size: u64 },
     Reject { reason: str },
 }
@@ -59,7 +60,7 @@ priv fn more_space(mut rx: Input, mut b: Budget, l: Limits) -> bool {
     true
 }
 
-priv fn message(mut rx: Input, l: Limits, session: Session) -> Message {
+priv fn message(mut rx: Input, l: Limits, session: Session, upstream: bool = false) -> Message {
     let data = rx.bytes.view_of()
     if data.len == 0 { return .Need }
     if data[0] == '$' {
@@ -86,6 +87,13 @@ priv fn message(mut rx: Input, l: Limits, session: Session) -> Message {
         rx.header = pos + 4
     }
     if rx.expected > data.len { return .Need }
+    if upstream {
+        let .Some(head) = parse_pull_response(data[..rx.header]) else { return .Reject("pull_response") }
+        if head.content_length > l.sdp_bytes { return .Reject("pull_body") }
+        rx.expected = rx.header + head.content_length
+        if rx.expected > data.len { return .Need }
+        return .Reply { head, size: rx.expected }
+    }
     let head = parse_request(data[..rx.header], l.origin)
     if head.content_length > l.sdp_bytes { head.status = 400 }
     if head.status == 200 {

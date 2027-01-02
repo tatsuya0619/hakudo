@@ -1,0 +1,51 @@
+namespace hakudo
+
+test "a fragmented DESCRIBE reply ends before the next interleaved packet" {
+    let rx = new_input(Limits {})
+    let s = Session { until: 1 }
+    let body = viewer_sdp_fixture()
+    let header = "RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: ${body.len()}\r\nContent-Type: application/sdp\r\n\r\n"
+    let reply: [u8] = "$header$body"
+    for c in reply {
+        assert message(mut rx, Limits {}, s, true) is .Need
+        rx.bytes.push_byte(c)
+    }
+    rx.bytes.push_bytes([36u8, 0, 0, 1, 123])
+    let .Reply { head, size } = message(mut rx, Limits {}, s, true) else { assert false; return }
+    assert size == reply.len && head.sdp && head.cseq == 1
+    assert rx.bytes.view_of()[rx.header..size].eq(body)
+    consumed(mut rx, size, 1)
+    assert message(mut rx, Limits {}, s, true) is .Reject("channel")
+    s.stage = .Recording
+    s.video = .Some(Channels { rtp: 0, rtcp: 1 })
+    assert message(mut rx, Limits {}, s, true) is .Block { kind: .Video, size: 5 }
+    consumed(mut rx, 5, 2)
+    rx.bytes.push_str(header)
+    assert message(mut rx, Limits { sdp_bytes: 12 }, s, true) is .Reject("pull_body")
+}
+
+test "pull controls honor the description base and stay on the configured origin" {
+    let url = "rtsp://127.0.0.1:9554/feed"
+    let .Some(remote) = pull_endpoint(url) else { assert false; return }
+    let .Ok(sdp) = parse_pull_sdp(viewer_sdp_fixture()) else { assert false; return }
+    let head = PullResponse { status: 200, cseq: 1, base: "$url/", location: "/other" }
+    let c = PullClient {}
+    assert set_controls(mut c, remote, head, sdp)
+    assert c.video == "$url/trackID=0"
+    head.base = ""
+    assert set_controls(mut c, remote, head, sdp)
+    assert c.video == "rtsp://127.0.0.1:9554/other/trackID=0"
+    head.base = "rtsp://127.0.0.1:9555/other"
+    assert !set_controls(mut c, remote, head, sdp)
+    head.base = "$url/"
+    sdp.aggregate = "rtsp://192.168.1.2/live"
+    assert !set_controls(mut c, remote, head, sdp)
+}
+
+test "a remapped upstream video pair keeps the next SETUP disjoint" {
+    let s = Session { until: 1, id: "abc", video: .Some(Channels { rtp: 2, rtcp: 3 }) }
+    let client = PullClient { step: .Audio, audio: "rtsp://10.1.1.1/live/audio" }
+    let request = pull_request(client, "", s, 3)
+    assert request.starts_with("SETUP rtsp://10.1.1.1/live/audio RTSP/1.0\r\nCSeq: 3\r\n")
+    assert request.contains("Session: abc\r\n") && request.ends_with("interleaved=4-5\r\n\r\n")
+}
