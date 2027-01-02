@@ -33,7 +33,7 @@ test "RTP round trip preserves numbering across frames" (seed: u64, mut t: std.T
         let n = (seq + i).to_u16()
         let stamp = (timestamp + i * 3000).to_u32()
         let e = sample_event(mut state, n, stamp, true, [0x65u8, 128, seed.to_u8()])
-        assert e.kind is .Include && e.start && e.end && e.idr
+        assert e.kind is .Include && e.start && e.end && e.picture is .Idr
         assert e.seq == n && e.timestamp == stamp && e.gap == 0
     }
     assert state.received == count && state.lost == 0

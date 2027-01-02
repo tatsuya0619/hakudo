@@ -4,7 +4,7 @@ test "H264 accepts a complete STAP-A with fixed SPS, PPS and IDR" {
     let state = rtp_state()
     let e = sample_event(mut state, 1, 0, true, [0x18u8,
         0, 4, 0x67, 100, 0, 31, 0, 2, 0x68, 238, 0, 2, 0x65, 128])
-    assert e.kind is .Include && e.start && e.end && e.idr
+    assert e.kind is .Include && e.start && e.end && e.picture is .Idr
 }
 
 test "H264 accepts FFmpeg mixed STAP-A, SEI, FU-A and multiple slices at one timestamp" {
@@ -15,11 +15,11 @@ test "H264 accepts FFmpeg mixed STAP-A, SEI, FU-A and multiple slices at one tim
     assert sample_event(mut state, 1, 1, false, [6u8, 5]).kind is .Include
     assert sample_event(mut state, 2, 1, false, [0x7cu8, 0x85, 0x88]).kind is .Include
     let part = sample_event(mut state, 3, 1, false, [0x7cu8, 0x45, 29])
-    assert part.kind is .Include && !part.idr && !part.end
+    assert part.kind is .Include && !(part.picture is .Idr) && !part.end
     let last = sample_event(mut state, 4, 1, true, [0x65u8, 7, 162])
-    assert last.kind is .Include && !last.start && last.idr && last.end
+    assert last.kind is .Include && !last.start && last.picture is .Idr && last.end
     let p = sample_event(mut state, 5, 2, true, [0x18u8, 0, 2, 0x41, 154, 0, 2, 0x41, 7])
-    assert p.kind is .Include && p.start && p.end && !p.idr
+    assert p.kind is .Include && p.start && p.end && !(p.picture is .Idr)
 }
 
 test "H264 rejects unsupported packetization and malformed STAP-A lengths" {
@@ -40,7 +40,7 @@ test "H264 a parameter change is fatal in a single NAL, STAP-A or FU-A" {
     assert sample_event(mut state, 2, 1, false, [24u8, 0, 2, 0x68, 239]).kind is .Fatal
     assert sample_event(mut state, 3, 2, false, [0x7cu8, 0x87, 100]).kind is .Include
     assert sample_event(mut state, 4, 2, false, [0x7cu8, 0x47, 0, 31]).kind is .Include
-    assert sample_event(mut state, 5, 2, true, [0x65u8, 128]).idr
+    assert sample_event(mut state, 5, 2, true, [0x65u8, 128]).picture is .Idr
     assert sample_event(mut state, 6, 3, false, [0x7cu8, 0x87, 100]).kind is .Include
     assert sample_event(mut state, 7, 3, false, [0x7cu8, 0x47, 0]).kind is .Fatal
 }
@@ -63,16 +63,16 @@ test "H264 malformed or interrupted FU-A does not complete the IDR" {
         } else {
             sample_event(mut state, seq + 1, n.to_u32(), true, [0x65u8, 128])
         }
-        assert result.kind is .Damaged && result.discard_frame && !result.idr
+        assert result.kind is .Damaged && result.discard_frame && !(result.picture is .Idr)
     }
-    assert sample_event(mut state, 18, 9, true, [0x65u8, 128]).idr
+    assert sample_event(mut state, 18, 9, true, [0x65u8, 128]).picture is .Idr
 }
 
 test "H264 allows an empty FU when the whole NAL has slice data" {
     let state = rtp_state()
     assert sample_event(mut state, 0, 0, false, [0x7cu8, 0x85]).start
     assert sample_event(mut state, 1, 0, false, [0x7cu8, 5, 128]).kind is .Include
-    assert sample_event(mut state, 2, 0, true, [0x7cu8, 0x45]).idr
+    assert sample_event(mut state, 2, 0, true, [0x7cu8, 0x45]).picture is .Idr
     assert sample_event(mut state, 3, 1, false, [0x7cu8, 0x85]).start
     assert sample_event(mut state, 4, 1, true, [0x7cu8, 0x45]).kind is .Damaged
 }

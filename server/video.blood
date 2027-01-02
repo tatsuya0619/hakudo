@@ -1,0 +1,98 @@
+namespace hakudo
+
+priv enum VideoConfig {
+    H264 { sps: std.bytes.Bytes, pps: std.bytes.Bytes },
+}
+
+@derive(Copy)
+priv enum Picture { Regular, Idr }
+
+priv fn random_access(picture: Picture) -> bool { picture is .Idr }
+
+@derive(Copy)
+priv struct VideoFrame {
+    slice: Option<u16> = .None,
+    fu: Option<u16> = .None,
+    fu_bytes: u64 = 0,
+}
+
+priv fn video_slice(mut frame: VideoFrame, first: bool, header: u16) -> RtpKind {
+    if first != frame.slice.is_none() { return .Damaged }
+    if frame.slice is .Some(previous) && previous != header { return .Damaged }
+    frame.slice = .Some(header)
+    .Include
+}
+
+priv fn fragment_offset(mut frame: VideoFrame, header: u16, flags: u8, bytes: u64) -> Option<u64> {
+    let last = flags & 64 != 0
+    if flags & 128 != 0 {
+        if last || frame.fu.is_some() { return .None }
+        frame.fu = .Some(header)
+        frame.fu_bytes = 0
+    } else if frame.fu != .Some(header) { return .None }
+    let offset = frame.fu_bytes
+    frame.fu_bytes += bytes
+    if last { frame.fu = .None }
+    .Some(offset)
+}
+
+priv fn video_parameters(codec: str, rate: str, payload_type: u8, fmtp: str) -> Result<StreamSdp, SdpError> {
+    let name = codec.ascii_upper_str()
+    if name != "H264" { return .Err(.Codec) }
+    if rate != "90000" { return .Err(.Invalid) }
+    let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
+    text.push("m=video 0 RTP/AVP $payload_type\r\na=control:trackID=0\r\na=rtpmap:$payload_type $name/90000\r\n")
+    text.push("a=fmtp:$payload_type ")
+    let .Some(config) = h264_parameters(fmtp, mut text) else { return .Err(.Invalid) }
+    .Ok(StreamSdp { text, payload_type, config })
+}
+
+priv fn video_payload(mut frame: VideoFrame, data: [u8], config: VideoConfig) -> RtpKind {
+    match config {
+        .H264 { sps, pps } => h264_payload(mut frame, data, sps.view_of(), pps.view_of()),
+    }
+}
+
+priv fn parameter_change(data: [u8], config: VideoConfig) -> bool {
+    match config {
+        .H264 { sps, pps } => h264_parameter_change(data, sps.view_of(), pps.view_of()),
+    }
+}
+
+priv fn video_picture(config: VideoConfig, frame: VideoFrame) -> Option<Picture> {
+    if frame.fu.is_some() { return .None }
+    let .Some(header) = frame.slice else { return .None }
+    let picture = match config {
+        .H264 { .. } => h264_picture(header),
+    }
+    .Some(picture)
+}
+
+// Read only the leading SPS and PPS IDs as ue(v) values in the range 0..255.
+priv fn parameter_id(data: [u8], mut bit: u64) -> Option<u64> {
+    let first = bit
+    while bit < data.len * 8 && data[bit / 8] & (128u8 >> (bit % 8).to_u8()) == 0 {
+        bit += 1
+        if bit - first > 8 { return .None }
+    }
+    let end = bit + 1 + bit - first
+    if end > data.len * 8 { return .None }
+    let value = 0u64
+    while bit < end {
+        value = value * 2 + ((data[bit / 8] >> (7 - bit % 8).to_u8()) & 1).to_u64()
+        bit += 1
+    }
+    if value > 256 { return .None }
+    .Some(value - 1)
+}
+
+priv fn parameter_bits(data: [u8]) -> u64 {
+    let end = data.len * 8
+    let tail = data[data.len - 1]
+    if tail == 0 { return 0 }
+    while tail & 1 == 0 {
+        tail = tail >> 1
+        end -= 1
+    }
+    end - 1
+}

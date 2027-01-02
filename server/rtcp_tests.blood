@@ -35,7 +35,7 @@ test "RTCP RR counts loss per interval, extends sequence, estimates jitter and e
     let empty = rtcp_rr(7, mut state, 0, 0)
     assert empty.len() == 28 && empty.view_of()[..8].eq([128u8, 201, 0, 1, 0, 0, 0, 7])
     assert rtcp_packet(empty, false, .None, 0x10203040) is .Some(_)
-    assert sample_event(mut state, 65534, 1000, true, [0x65u8, 128]).idr
+    assert sample_event(mut state, 65534, 1000, true, [0x65u8, 128]).picture is .Idr
     assert sample_event(mut state, 0, 1640, true, [0x65u8, 128]).gap == 1
     let rr = rtcp_rr(7, mut state, 0x01020304, 1500000000)
     assert rr.len() == 52
@@ -121,8 +121,8 @@ test "RTCP RR uses arrival time in 90 kHz ticks across RTP timestamp wrap" {
     let state = rtp_state()
     let first = sample_rtp(1, 0xffffff00, true, [0x65u8, 128])
     let second = sample_rtp(2, 8744, true, [0x41u8, 128])
-    assert rtp_packet(mut state, first, 96, b"", b"", 0).idr
-    assert rtp_packet(mut state, second, 96, b"", b"", 100000000).end
+    assert rtp_packet(mut state, first, 96, sample_config(), 0).picture is .Idr
+    assert rtp_packet(mut state, second, 96, sample_config(), 100000000).end
     let rr = rtcp_rr(1, mut state, 0, 0)
     assert std.bytes.load_u32_be(rr, 20) == 0
 }

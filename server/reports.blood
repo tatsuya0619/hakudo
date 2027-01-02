@@ -36,7 +36,7 @@ priv fn observe_arrival(mut src: Source, event: RtpEvent, audio: bool) {
             if (event.timestamp.to_i64() - projected.to_i64()).to_i32() >= 0 { best = previous }
         }
         src.epoch = .Some(best)
-        if !event.idr && src.frames < 12 { return }
+        if !random_access(event.picture) && src.frames < 12 { return }
         src.input.mapping = .Some(best)
     }
     let .Some(video) = src.input.mapping else { return }

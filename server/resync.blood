@@ -86,10 +86,10 @@ priv fn skip_offer(mut p: Peer, f: Frame, mut b: Budget, l: Limits, now: u64) ->
         expire_queue(mut p, mut b, l, now)
         if !p.reason.is_empty() { return true }
     }
-    if p.session.stage is .Waiting && !f.idr { return false }
+    if p.session.stage is .Waiting && !random_access(f.picture) { return false }
     if f.packets.len() > l.packets { terminate(mut p, "queue_packets"); return true }
     if f.bytes > l.queue_bytes { terminate(mut p, "queue_bytes"); return true }
-    if f.idr && !fits_frame(p.q, f, l) {
+    if random_access(f.picture) && !fits_frame(p.q, f, l) {
         skip_frames(mut p.session, mut p.q, mut b, now, 0)
     }
     if !fits_frame(p.q, f, l) || (p.session.recovering && oldest_rtp(p.q) != std.u64.MAX) {

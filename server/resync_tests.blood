@@ -76,7 +76,7 @@ test "the next complete IDR counts as a resume only after its final byte is writ
     skip_frames(mut s, mut q, mut b, 1, 1)
     assert deliver(mut s, mut q, mut b, l, Publication { frame: 2 }, f, 2) == ""
     assert q.count == 0 && q.skipped == 2 && s.recovering && wait_deadline(s, q, l) == 101
-    f.idr = true
+    f.picture = .Idr
     assert deliver(mut s, mut q, mut b, l, Publication { frame: 3 }, f, 3) == ""
     assert s.stage is .Playing && q.count == 1 && q.resumes == 0
     skip_frames(mut s, mut q, mut b, 4, 0)
@@ -156,7 +156,7 @@ test "a queued response does not displace a recovery IDR or reset its deadline" 
         let packet = test_packet(mut b, l)
         f.packets.push(move packet)
         f.complete = true
-        f.idr = true
+        f.picture = .Idr
         f.bytes = 18
         p.q.credit_until = 1000
         skip_frames(mut p.session, mut p.q, mut b, 1, 1)
@@ -205,7 +205,7 @@ test "give a writable partial frame just one turn before offering the next IDR" 
             let packet = test_packet(mut b, l)
             f.packets.push(move packet)
             f.complete = true
-            f.idr = true
+            f.picture = .Idr
             f.bytes = 18
             let src = Source { path: Publication { frame: 3 } }
             let work = 0u64
@@ -214,7 +214,7 @@ test "give a writable partial frame just one turn before offering the next IDR" 
             assert p.q.skipped == 1 && p.q.offset == 3 && p.session.frame < 3
             if ready { advance(mut p.q, mut b, 15, 5) }
             assert offer_video(mut p, src, f, mut b, l, 6, mut work)
-            assert p.session.frame == 3 && p.q.count == 1 && !p.retry_idr
+            assert p.session.frame == 3 && p.q.count == 1 && !p.retry_key
             if ready {
                 advance(mut p.q, mut b, 18, 7)
                 assert p.q.video.packets == 2 && p.q.resumes == 1 && p.q.skipped == 1

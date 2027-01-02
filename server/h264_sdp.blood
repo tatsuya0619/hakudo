@@ -1,0 +1,49 @@
+namespace hakudo
+
+priv fn h264_set(encoded: str, kind: u8) -> Option<std.bytes.Bytes> {
+    let .Ok(nal) = try std.enc.base64_decode_vec(encoded, .Standard) else { return .None }
+    if nal.len() < 2 || (kind == 7 && nal.len() < 5) { return .None }
+    if (nal[0] & 128) != 0 || (nal[0] & 96) == 0 || (nal[0] & 31) != kind { return .None }
+    .Some(std.bytes.Bytes.from_vec(move nal))
+}
+
+priv fn h264_matching_ids(sps: [u8], pps: [u8]) -> bool {
+    let s = 32u64
+    let p = 8u64
+    let .Some(id) = parameter_id(sps, mut s) else { return false }
+    if id > 31 || parameter_id(pps, mut p).is_none() { return false }
+    if parameter_id(pps, mut p) != .Some(id) { return false }
+    // H.264 7.3.2.1.1 and 7.3.2.2 set these minimum lengths between the IDs and rbsp_stop_one_bit.
+    parameter_bits(sps) >= s + 11 && parameter_bits(pps) >= p + 14
+}
+
+priv fn h264_parameters(fmtp: str, mut text: str) -> Option<VideoConfig> {
+    let parameters = fmtp.splitn(";", 4)
+    if parameters.len() > 3 { return .None }
+    let mode = false
+    let sets = ""
+    let profile = ""
+    for parameter in parameters {
+        let .Ok(pair) = try parameter.trim_view().split_once("=") else { return .None }
+        if pair.after.is_empty() { return .None }
+        match pair.before.ascii_lower_str() {
+            "packetization-mode" if !mode && pair.after == "1" => { mode = true },
+            "sprop-parameter-sets" if sets.is_empty() => { sets = pair.after },
+            "profile-level-id" if profile.is_empty() && pair.after.len() == 6 => { profile = pair.after },
+            _ => { return .None },
+        }
+    }
+    if !mode { return .None }
+    let .Ok(pair) = try sets.split_once(",") else { return .None }
+    let .Some(sps) = h264_set(pair.before, 7) else { return .None }
+    let .Some(pps) = h264_set(pair.after, 8) else { return .None }
+    if !h264_matching_ids(sps.view_of(), pps.view_of()) { return .None }
+    text.push("packetization-mode=1; ")
+    if !profile.is_empty() {
+        let .Ok(id) = try std.enc.hex_decode_vec(profile) else { return .None }
+        if !sps.view_of()[1..4].eq(id) { return .None }
+        text.push("profile-level-id=$profile; ")
+    }
+    text.push("sprop-parameter-sets=$sets\r\n")
+    .Some(.H264 { sps, pps })
+}

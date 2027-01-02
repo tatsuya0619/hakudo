@@ -15,7 +15,7 @@ priv linear struct Peer {
     q: Queue,
     readable: bool = false,
     writable: bool = false,
-    retry_idr: bool = false,
+    retry_key: bool = false,
     retry_media: bool = false,
     watch: Watch = .Read,
     drain: bool = false,
