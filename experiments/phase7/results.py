@@ -14,12 +14,12 @@ LIMITS = {"max": 1100, "stream_limit": 32 << 20, "process_limit": 128 << 20}
 VIEWERS = 1000
 
 
-def order(rounds):
+def order(rounds, cases=(1, 100)):
     if rounds not in (1, 5):
         raise ValueError("expected one rehearsal or five paired rounds")
     for rep in range(1, rounds + 1):
-        for paths in ((1, 100) if rep % 2 else (100, 1)):
-            yield rep, paths
+        for case in (cases if rep % 2 else reversed(cases)):
+            yield rep, case
 
 
 def check_input(info):
@@ -29,7 +29,7 @@ def check_input(info):
         raise ValueError("different Phase 2 input")
 
 
-def verdict(row):
+def verdict(row, limits=LIMITS):
     if row["mode"] != "complete":
         return f"recorded failure ({row['mode']})"
     paths = row["paths"]
@@ -44,8 +44,8 @@ def verdict(row):
         or row["viewers"] != VIEWERS
         or row["fd_after"] != row["fd_before"]
         or row["fds"] != row["fd_before"] + paths + VIEWERS
-        or not 0 < row["peak_stream"] <= LIMITS["stream_limit"]
-        or not row["peak_stream"] <= row["peak_reserved"] <= LIMITS["process_limit"]
+        or not 0 < row["peak_stream"] <= limits["stream_limit"]
+        or not row["peak_stream"] <= row["peak_reserved"] <= limits["process_limit"]
     ):
         return "delivery or accounting"
     if (
@@ -65,23 +65,25 @@ def verdict(row):
     return "ok"
 
 
-def summarize(directory):
+def summarize(directory, *, transports=(), limits=LIMITS):
     meta = json.loads((directory / "metadata.json").read_text())
     check_input(meta["input"])
-    if meta["limits"] != LIMITS or meta["viewers"] != VIEWERS:
+    if meta["limits"] != limits or meta["viewers"] != VIEWERS:
         raise ValueError("different workload")
-    groups = {1: [], 100: []}
+    groups = {case: [] for case in transports or (1, 100)}
     rows = report.read_rows(directory / "runs.csv")
-    for pair, row in zip(order(meta["rounds"]), rows, strict=True):
-        if pair != (row["rep"], row["paths"]):
+    for pair, row in zip(order(meta["rounds"], groups), rows, strict=True):
+        case = row.get("case") if transports else row["paths"]
+        if pair != (row["rep"], case) or (transports and row["paths"] != 1):
             raise ValueError("out-of-order trial")
-        status = verdict(row)
+        status = verdict(row, limits)
         if status == "ok":
-            groups[row["paths"]].append(row)
+            groups[case].append(row)
         else:
-            print(f"round {pair[0]}, {pair[1]} paths: {status}")
-    for paths, group in groups.items():
-        print(f"{paths} x {VIEWERS // paths}: {len(group)}/{meta['rounds']} valid")
+            print(f"round {pair[0]}, {case}: {status}")
+    for case, group in groups.items():
+        label = case if transports else f"{case} x {VIEWERS // case}"
+        print(f"{label}: {len(group)}/{meta['rounds']} valid")
         if len(group) != meta["rounds"]:
             continue
         for key, unit, scale in (

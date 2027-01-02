@@ -2,6 +2,10 @@ namespace hakudo
 
 priv const CONTROL_RESERVE: u64 = 2 * 1024 * 1024
 
+priv fn startup_cost(l: Limits) -> u64 {
+    if l.access.listen.is_empty() { CONTROL_RESERVE } else { CONTROL_RESERVE + TLS_CONTEXT_BYTES }
+}
+
 // Blood 0.0.30 can round up both Vec.with_capacity and Bytes.with_capacity.
 priv fn allocated_slots<T: ?Discard>(requested: u64) -> u64 {
     let empty = Vec.with_capacity<T>(requested)

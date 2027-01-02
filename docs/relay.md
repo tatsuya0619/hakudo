@@ -2,11 +2,11 @@
 
 [Start and watch a stream](development.md#publish-and-watch-a-stream) · [Recovery](recovery.md) · [Scope decision](decisions/0006-mvp-scope.md) · [Functional checks](benchmarks/phase-3.md) · [Performance comparison](benchmarks/phase-4.md)
 
-Hakudo relays multiple H.264 streams on one IPv4 loopback listener. Each path has one publisher and can have many viewers. All connections use RTSP over TCP. Audio, authentication, encryption, recording and UDP remain outside the supported scope.
+Hakudo relays multiple H.264 streams on one IPv4 listener. Each path has one publisher and can have many viewers. The default is plaintext RTSP over TCP on `127.0.0.1`. In [protected mode](protected-access.md), the relay requires mutual TLS for RTSP, RTP and RTCP on the chosen IP. Audio, recording and UDP remain outside the supported scope.
 
 ## Stream names
 
-Use the same URL to publish and watch, for example `rtsp://127.0.0.1:8554/live`. A second publisher can use [`/floor/camera-2` on the same port](../README.md#add-a-second-stream). There is no path configuration file.
+Use the same URL to publish and watch, for example `rtsp://127.0.0.1:8554/live`. A second publisher can use [`/floor/camera-2` on the same port](../README.md#add-a-second-stream). In protected mode, use `rtsps://` with the exact listen IP and port. Configure each path in the grants file. In default mode a publisher can choose any valid path.
 
 - After the initial slash, use 1 to 128 ASCII characters including internal slashes. Each segment may contain letters, digits, `.`, `_` and `-`. Empty segments, `.` and `..` as whole segments, percent escapes, fragments and query strings are invalid.
 - Names are case-sensitive. One trailing slash on the stream URL is optional. `/live`, `/Live` and `/live/main` identify three different streams. The suffixes `/streamid=0` and `/trackID=0` select a track during `SETUP`.
@@ -17,10 +17,12 @@ Use the same URL to publish and watch, for example `rtsp://127.0.0.1:8554/live`.
 | Stage | Publisher | Viewer |
 | --- | --- | --- |
 | Prepare | The relay checks the SDP on `ANNOUNCE` and reserves the path. A second publisher on that path gets `455`. | Once publishing starts, `DESCRIBE` returns the viewer SDP. Before that, it returns `404`. |
-| Connect | Send `SETUP /live/streamid=0` with `mode=record`. | Receive the output SSRC in the response to `SETUP /live/trackID=0`. |
+| Connect | Send `SETUP` for the track at `/live/streamid=0` with `mode=record`. | Receive the output SSRC in the `SETUP` response for `/live/trackID=0`. |
 | Start | `RECORD` makes the stream available. | The relay responds to `PLAY` and starts sending at the next complete IDR frame. It omits `RTP-Info` because the sequence number and timestamp are still unknown. |
 | Continue | RTP refreshes the publisher's inactivity deadline. | `OPTIONS`, an empty `GET_PARAMETER`, and RTCP keep the session alive. |
 | End | `TEARDOWN`, BYE, EOF, an error, or a timeout ends the stream and closes all viewers in that generation. | A viewer leaving closes only its own connection. Reconnecting requires a new Session. |
+
+In protected mode every peer must complete the TLS handshake before sending RTSP. Use the full URL in each request, including track requests such as `SETUP rtsps://127.0.0.1:8554/live/trackID=0 RTSP/1.0`. The exception is `OPTIONS *`. A verified client can use `OPTIONS` without a path grant. For stream requests, the relay checks the [client certificate, role and exact path](../server/access.blood) before looking up the publisher or binding a session. A denied request returns `403` with no SDP or Session header, whether the path is free, occupied or absent. Checks continue on the bound connection. The responses below assume access is allowed.
 
 The [receive path](../server/framing.blood) separates RTSP headers, the body of the size given by `Content-Length`, and interleaved blocks that start with `$`. The relay parses the [request](../server/rtsp.blood) and [transport](../server/transport.blood). At each [state transition](../server/control.blood), it checks that CSeq increases and validates the Session, request order, and path. Each connection negotiates `RTP/AVP/TCP;unicast` and adjacent RTP and RTCP channels. Publisher and viewer channel numbers can differ.
 
@@ -70,7 +72,7 @@ A pass allows up to 16 accepts, 16 receive operations per connection, and 64 sen
 | Resource | Defaults and behavior at the limit |
 | --- | --- |
 | Input | Headers up to 16 KiB, SDP 64 KiB, RTP 1,472 B, and RTCP 4 KiB. Packet limits exclude the 4-byte interleaved header. Every frame, including a non-IDR frame, has a limit of 128 KiB including interleaved headers. |
-| Time | 5 seconds for partial input, 10 seconds of publisher inactivity, and 60 seconds for a viewer session. The IDR wait lasts 3 seconds from the first input after `PLAY`. |
+| Time | 5 seconds for a TLS handshake, a fresh request deadline after authentication, 5 seconds for partial input, 10 seconds of publisher inactivity, and 60 seconds for a viewer session. The IDR wait lasts 3 seconds from the first input after `PLAY`. |
 | Send queue | 128 items, 128 KiB, and 250 ms. A partially sent block counts at its full size. By default, the relay closes any connection that cannot stay within all limits. |
 | Per path | `--stream-bytes` defaults to 32 MiB for the source, bound send slots and shared RTP bodies. Old viewers draining on a reused path still count. |
 | Process | `--process-bytes` defaults to 64 MiB for all paths, connection state, pending clients, input, control traffic and fixed reservations. |
@@ -78,7 +80,9 @@ A pass allows up to 16 accepts, 16 receive operations per connection, and 64 sen
 
 ### How the reservations work
 
-On the [Apple Silicon build with Blood 0.0.30](benchmarks/blood-0-0-30.md), startup reserves **3,141,872 B** with all 1,024 default connections available. This covers 2 MiB for control and shutdown, 1,024 connection slots of 408 B, 68 path slots of 456 B and one source of 595,920 B. Increasing `--max-connections` to 10,000 with enough FDs and the same budgets raises startup to **6,802,256 B**. More connection slots leave room for fewer sources, so this configuration reserves 64 path slots. The `path_slots` field is an upper bound. The process also needs memory for connections and frames.
+On plaintext loopback, the Apple Silicon build with Blood 0.0.30 reserves **3,193,200 B** at startup with all 1,024 default connections available. This covers 2 MiB for control and shutdown, 1,024 connection slots of 456 B, 68 path slots of 488 B and one source of 595,920 B. Increasing `--max-connections` to 10,000 with enough FDs and the same budgets raises startup to **7,284,304 B**. More connection slots leave room for fewer sources, so this configuration reserves 64 path slots. The `path_slots` field is an upper bound. The process also needs memory for connections and frames.
+
+In protected mode the [process budget](../server/tls.blood) includes 2 MiB more at startup for TLS configuration and grants, 128 KiB per protected connection and an additional 256 KiB per handshake. The relay releases the handshake reservation on successful authentication and the remaining connection reservation at close. It releases both on a failed handshake. With 1,024 available slots, protected startup uses **5,289,376 B** on the same Mac. The reservation leaves room for fewer path slots. See the [admission checks](benchmarks/phase-8.md) before estimating viewer capacity.
 
 1. **Accept.** Reserve 128 send slots of 48 B, 2 KiB of initial input and 1 KiB for control per connection by default. Charge larger responses separately for any excess. Count both old and new input buffers during growth. If admission fails here, the socket closes with `event=refused`.
 2. **Bind.** Count the queue against the chosen path as well. Keep room there for the largest frame observed so far, with at least one 14-byte RTP packet plus overhead. If admission fails here, check `event=closed` for `status=503` and `stream_limit` or `process_limit`.
@@ -88,11 +92,11 @@ On the [Apple Silicon build with Blood 0.0.30](benchmarks/blood-0-0-30.md), star
 
 Blood 0.0.30 can round up the capacity of both vectors and byte buffers. At startup, the relay checks the capacity of an empty vector of the same type. It enforces the configured count and charges actual capacity to the budget. For input buffers, shared packets and frame batches, the relay [allocates zeroed bytes and clears the length](../server/budget.blood). It checks that the capacity matches the reservation.
 
-This accounting covers application reservations and allocations. It excludes allocator padding, stacks, and OS socket buffers. We measure RSS separately.
+The budget tracks application reservations. TLS reservations estimate library use. They cannot cap individual OpenSSL allocations. Allocator padding, stacks and OS socket buffers also fall outside the accounting. We measure RSS separately.
 
 ## Experimental recovery for slow viewers
 
-On macOS, run `./hakudo --resync 1` to try [dropping whole frames and resuming](../server/resync.blood). On Linux, `--resync 1` exits with code 2 before opening the listener. Both platforms default to disconnecting viewers that exceed the queue limits.
+For plaintext RTSP on macOS, run `./server/hakudo --resync 1` to try [dropping whole frames and resuming](../server/resync.blood). On Linux and in protected mode on either platform, `--resync 1` exits with code 2 before opening the listener. Both platforms default to disconnecting viewers that exceed the queue limits.
 
 1. The relay estimates whether the next frame fits using the socket send buffer size `SO_SNDBUF` and unsent bytes `SO_NWRITE`. It subtracts writes from the last free space estimate and checks again before exceeding it. If space is short and no earlier item is pending, the frame waits in the existing queue for up to 250 ms by default. The relay checks every 10 ms while continuing to serve other connections.
 2. If a frame cannot fit within the time, item, or byte limits, the relay drops frames it has not started writing on that connection and releases their references. It keeps a partially written frame through its final marker, even at an RTP boundary. It preserves the order of RTSP responses and RTCP. Bytes already passed to the OS cannot be recalled.
@@ -100,6 +104,22 @@ On macOS, run `./hakudo --resync 1` to try [dropping whole frames and resuming](
 4. The deadline from the first drop to the end of the recovery IDR write is `--session-ms`, 60 seconds by default. Control requests can extend the normal session deadline only. The earlier deadline determines whether the reason is `resync_timeout` or `session_timeout`. The relay also disconnects on a timeout for a partial write or control response, or when one frame exceeds the queue limit.
 
 Free space is an estimate. A write can still be partial when the estimate looks sufficient. If the estimate is unavailable or the OS has 0 unsent bytes, the relay makes as much progress as possible with normal nonblocking writes. Recovery is not guaranteed. After a large sequence number gap, FFmpeg may reject the first RTP packet and fail to resume video even when the relay sends a complete IDR. See the [tests that isolated the effect of sequence numbers](benchmarks/phase-4.md#large-jumps-in-sequence-numbers).
+
+## Monitor frame progress
+
+Start Hakudo with `--health-ms 1000` for one snapshot per second per recording. The default is 0 (off). Use at least 100 ms and keep three intervals shorter than `--publisher-ms`. For a low frame rate, allow at least two normal frame periods per interval to avoid false alarms. Increase the publisher timeout if necessary.
+
+Each `event=health` line describes one publisher generation. Group the lines by `path_id` and `gen`. In protected mode, `path_id` comes from the grants file. A plaintext stream has no configured ID and uses `path_id=0`. Use `gen` to find its publisher's connection in the same process. The generation and its counters change when a new publisher takes over a path.
+
+| State | Meaning |
+| --- | --- |
+| `starting` | The publisher entered `RECORD` less than two intervals ago and has yet to complete a frame. |
+| `flowing` | At least one frame completed in the last two intervals. |
+| `stalled` | Two intervals passed since the last complete frame or since `RECORD` if no frame has completed. |
+
+To diagnose a stall, compare consecutive snapshots. If `rtp` stops increasing, check the publisher and the connection. If `rtp` grows while `frames` stays flat, check `missing`, `damaged`, `duplicate`, `late` and `incomplete`. A duplicate packet can keep the connection open without advancing the video. A completed frame resets `frame_age_ms`. The `idr` count tracks complete keyframes. The `viewers` count includes clients waiting for a keyframe and those playing this generation. It excludes older viewers draining queued data. These counters measure relay input and session state. To confirm decoding, [check playback](development.md#verify-playback-without-a-display).
+
+The relay reports snapshots through its existing log. It skips output when the log is full. Check `log_drops` before interpreting gaps. A stall report alone does not disconnect a publisher.
 
 ## Read the logs
 

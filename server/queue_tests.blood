@@ -78,7 +78,8 @@ test "sender reports advance from the first complete write across PTS reordering
 }
 
 test "wire output resumes inside the interleaving header or payload before control" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+    provide { OpenSsl, std.sys.Net.Live, std.sys.Clock.Live } {
+        let tls = Tls {}
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
         let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
@@ -99,7 +100,7 @@ test "wire output resumes inside the interleaving header or payload before contr
             if make_packet(mut b, l, "response", .Response, 0, 0, 0) is .Some(r) {
                 enqueue(mut q, mut b, move r, 0, now)
             } else { assert false }
-            assert flush(fd, mut q, mut b, l, b"") == "" && q.count == 0
+            assert flush(fd, mut tls, mut q, mut b, l, b"") == "" && q.count == 0
             assert q.sent == 26 && q.rtp == 1 && q.octets == 2
             close_queue(move q, mut b, now)
             let rx = std.bytes.Bytes.new()
@@ -112,7 +113,8 @@ test "wire output resumes inside the interleaving header or payload before contr
 }
 
 test "batch writes preserve per-viewer channels and continue partway through a later block" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+    provide { OpenSsl, std.sys.Net.Live, std.sys.Clock.Live } {
+        let tls = Tls {}
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
         let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
@@ -146,7 +148,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                 assert deliver(mut s, mut q, mut b, l, Publication { frame: 1 }, f, now) == ""
                 stage_frame(mut f.batch, f.packets, channel)
                 if start == 0 {
-                    assert flush(fd, mut q, mut b, l, f.batch.view_of()) == "" && q.count == 0
+                    assert flush(fd, mut tls, mut q, mut b, l, f.batch.view_of()) == "" && q.count == 0
                 } else {
                     assert (try std.sys.Net.send(fd, f.batch.view_of()[..start])).is_ok()
                     advance(mut q, mut b, start, now)
@@ -157,7 +159,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                 if make_packet(mut b, l, "reply", .Response, 0, 0, 0) is .Some(reply) {
                     enqueue(mut q, mut b, move reply, 0, now)
                 } else { assert false }
-                assert flush(fd, mut q, mut b, l, b"") == "" && q.count == 0
+                assert flush(fd, mut tls, mut q, mut b, l, b"") == "" && q.count == 0
                 assert q.sent == expected.len() && q.rtp == 2 && q.octets == 7 && q.first_rtp_at >= now
                 close_queue(move q, mut b, now)
                 let rx = std.bytes.Bytes.new()

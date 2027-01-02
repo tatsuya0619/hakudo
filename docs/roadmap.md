@@ -6,7 +6,7 @@ After approving the [initial design](research/index.md), we used the [Phase 2 me
 
 We [removed the fixed connection limit](decisions/0009-connection-limits.md) and verified that connection count and memory budget can each limit admission independently. The [Phase 5 stability tests](benchmarks/phase-5.md) met the [criteria](decisions/0008-phase-5-scope.md) for 2 hours of continuous streaming, viewer turnover, slow readers, and stalled readers.
 
-We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distribution.md) and [renamed the project Hakudo](decisions/0011-hakudo.md). [Nix and CI](decisions/0012-nix-ci.md) cover [builds and decoded video checks on Mac and Linux](decisions/0013-linux-playback.md). Ubuntu also tests the [static build](decisions/0014-linux-static.md). We [verified the source import](release.md#source-import) in a fresh repository.
+We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distribution.md) and [renamed the project Hakudo](decisions/0011-hakudo.md). [Nix and CI](decisions/0012-nix-ci.md) cover [builds and decoded video checks on Mac and Linux](decisions/0013-linux-playback.md). Ubuntu first added a [separate static build](decisions/0014-linux-static.md). [Phase 8](decisions/0017-protected-access.md) uses a single static Linux executable. We [verified the source import](release.md#source-import) in a fresh repository.
 
 We [published the source](release.md#source-publication) on 2027-01-02 JST and completed the [Phase 6 compatibility checks](benchmarks/phase-6.md). [Phase 7](phases/07-multiple-streams.md) added independent local streams with one H.264 track per path. We checked [path ownership and admission](decisions/0016-multiple-streams.md) and [compared one stream with 1,000 viewers against 100 streams with 10 viewers each](benchmarks/phase-7.md).
 
@@ -16,7 +16,7 @@ The order below is agreed. Each phase starts with its own plan and ends with a r
 
 | Phase | What changes | What to verify before moving on |
 | --- | --- | --- |
-| 8. LAN access, authentication and monitoring | Keep loopback as the default. Define who may publish and watch each path, how to protect credentials and traffic, and which per-path counters to expose. | Review access control and transport security before enabling off-host use. Test allowed and denied clients and check that operators can identify a stalled path without sensitive log data. |
+| [8. LAN access, authentication and monitoring](phases/08-protected-access.md) | Keep plaintext loopback as the default. Use one executable with static OpenSSL for [mutual TLS and per-path grants](protected-access.md). Log frame progress by ID and generation. | Review the [evidence](benchmarks/phase-8.md) for authorization, playback, stalls, cleanup and TLS cost. Check the operating limits and revocation steps before moving on. |
 | 9. Audio | Relay audio alongside H.264. Start with AAC and evaluate Opus. Give each track its own RTP and RTCP state. | Test audio and video together on join, after loss and on reconnect. Measure synchronization and drift over a long run. Keep video-only playback working. |
 | 10. RTSP pull and H.265 | Let Hakudo connect to an upstream RTSP source. Evaluate H.265 forwarding separately from the new source mode. | Test upstream loss and reconnect, then verify H.265 decoding and H.264 compatibility independently. Reassess scope and operating limits. |
 

@@ -1,7 +1,19 @@
 Package {
     name: "hakudo"
     version: "0.1.0"
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: [
+            "hakudo_tls_context", "hakudo_tls_context_free", "hakudo_tls_open", "hakudo_tls_accept",
+            "hakudo_tls_read", "hakudo_tls_write", "hakudo_tls_close",
+        ]
+        common: Link {
+            c_sources: ["tls.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            include_dirs: ["include"]
+            lib_dirs: ["lib"]
+            libs: ["ssl", "crypto"]
+        }
+    }
     entry: "hakudo.main"
     toolchain: "0.0.30"
 }

@@ -144,3 +144,11 @@ test "SDP accepts 64 KiB exactly and rejects the next byte" {
         assert parse_sdp(body).is_ok() == (n <= 65536)
     }
 }
+
+test "an explicit LAN destination is accepted only on its own listener" {
+    let body = publisher_sdp_fixture().replace("c=IN IP4 127.0.0.1", "c=IN IP4 192.168.1.42")
+    assert parse_sdp(body) is .Err(.Invalid)
+    assert parse_sdp(body, "192.168.1.43") is .Err(.Invalid)
+    let .Ok(video) = parse_sdp(body, "192.168.1.42") else { assert false; return }
+    assert video.text == viewer_sdp_fixture()
+}

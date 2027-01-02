@@ -17,9 +17,11 @@ Use the same Mac mini, video input, transport, and connection count for both ser
 
 ## Dependencies and distribution
 
-[ADR 0005](decisions/0005-dependencies.md) requires the plaintext relay to run on the target Mac with only Hakudo and standard OS facilities. [ADR 0010](decisions/0010-oss-distribution.md) adopts the MIT license and a single executable for Mac distribution. Only `hakudo` is needed to start the server. Include instructions, the license, and required notices with it.
+[ADR 0005](decisions/0005-dependencies.md) requires the plaintext relay to run on the target Mac with only Hakudo and standard OS facilities. [ADR 0010](decisions/0010-oss-distribution.md) adopts the MIT license and a single executable for Mac distribution. Only `hakudo` is needed to start the local server. [ADR 0017](decisions/0017-protected-access.md) uses static OpenSSL so that the same build handles [protected access](protected-access.md) with operator-supplied credentials and grants. Include instructions, the license and required notices with any distribution.
 
 The development machine met both runtime requirements in [Phase 3](benchmarks/phase-3.md) and [Phase 5](release.md#distribution-checks-on-the-development-machine). So did the [MacBook Air build](benchmarks/phase-5-macbook.md#build-and-runtime-dependencies). We still need to check a machine without development tools. [Source publication and the v0.1.0 release](release.md) are separate decisions.
+
+For authenticated connections, measure the extra cost of a TLS session per viewer on the same executable. Keep plaintext and encrypted results separate. A relative claim about MediaMTX requires equivalent transport, authentication and delivery on both servers.
 
 ## Decisions informed by measurements
 

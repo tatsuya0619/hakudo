@@ -2,6 +2,8 @@
 
 **Static build agreed on 2027-01-01 JST.** This extends the Ubuntu builds and checks in [ADR 0013](0013-linux-playback.md). Linux distribution remains undecided.
 
+[ADR 0017](0017-protected-access.md) makes static musl the only Linux release build and adds static OpenSSL.
+
 The [Blood 0.0.30 upgrade](../benchmarks/blood-0-0-30.md) replaces the original 0.0.26 pin. See the [current build instructions](../development.md#tools-and-test-environments).
 
 ## Context

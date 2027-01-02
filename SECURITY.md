@@ -2,11 +2,13 @@
 
 ## Intended environment
 
-Use Hakudo for experiments on a trusted Mac or Linux machine that only you use. The RTSP/TCP listener binds to `127.0.0.1`. Hakudo has no authentication or encryption. Other users and applications on the same machine can publish and watch streams.
+Use synthetic video and trusted machines. Hakudo is experimental and has no supported releases yet. Include the exact commit when reporting a problem.
 
-- Use test video that you could share publicly. Press Ctrl+C to stop the server when you finish.
-- Avoid shared hosts. Do not expose the port through forwarding, a proxy, or a tunnel.
-- There are no supported releases yet. We use the commit you tested to investigate reports.
+- With no access options, the server accepts **unauthenticated, unencrypted** RTSP only on `127.0.0.1`. Any process on the host can publish or watch. Use a single-user machine and keep the port local.
+- To test across a **controlled private LAN**, follow [protected access](docs/protected-access.md). Bind a specific private IPv4 address, provision a private CA, give each client its own certificate and grant only the paths and roles it needs. Require server verification on every client. A private address by itself gives no protection.
+- Keep private keys and grants outside the repository. Keep the CA signing key offline. Replace compromised keys and restart the relay with updated grants to end existing sessions. There is no hot reload or online revocation check.
+- Keep both modes away from the public internet, port forwarding and shared hosts. Restrict network access with host and network policy. The relay has finite connection and memory budgets, no per-client quotas and no protection against resource exhaustion by untrusted traffic.
+- Stop the server after testing. Rebuild after an OpenSSL update because the [build](docs/development.md) links it statically.
 
 ## Report a vulnerability
 

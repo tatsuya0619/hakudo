@@ -10,22 +10,23 @@ priv struct VideoSdp {
 @derive(Copy)
 priv enum SdpError { Invalid, Audio, Codec, Tracks, PayloadType }
 
-priv fn sdp_origin(line: str) -> bool {
+priv fn sdp_origin(line: str, listen: str) -> bool {
     let parts = line.splitn(" ", 7)
     parts.len() == 6 && parts[0].starts_with("o=") && parts[0].len() > 2
         && decimal(parts[1]).is_some() && decimal(parts[2]).is_some()
         && parts[3] == "IN" && parts[4] == "IP4"
-        && (parts[5] == "127.0.0.1" || parts[5] == "0.0.0.0")
+        && (parts[5] == "127.0.0.1" || parts[5] == "0.0.0.0" || (!listen.is_empty() && parts[5] == listen))
 }
 
-priv fn sdp_preamble(body: [u8], mut at: u64) -> bool {
+priv fn sdp_preamble(body: [u8], mut at: u64, listen: str) -> bool {
     if control_line(body, mut at) != .Some("v=0") { return false }
     let .Some(origin) = control_line(body, mut at) else { return false }
-    if !sdp_origin(origin) { return false }
+    if !sdp_origin(origin, listen) { return false }
     let .Some(name) = control_line(body, mut at) else { return false }
     if !name.starts_with("s=") || name.len() == 2 { return false }
     let .Some(address) = control_line(body, mut at) else { return false }
-    if address != "c=IN IP4 127.0.0.1" && address != "c=IN IP4 0.0.0.0" { return false }
+    if address != "c=IN IP4 127.0.0.1" && address != "c=IN IP4 0.0.0.0"
+        && (listen.is_empty() || address != "c=IN IP4 $listen") { return false }
     control_line(body, mut at) == .Some("t=0 0")
 }
 
@@ -108,9 +109,9 @@ priv fn video_parameters(fmtp: str, payload_type: u8) -> Option<VideoSdp> {
     .Some(VideoSdp { text, payload_type, sps, pps })
 }
 
-priv fn parse_sdp(body: [u8]) -> Result<VideoSdp, SdpError> {
+priv fn parse_sdp(body: [u8], listen: str = "") -> Result<VideoSdp, SdpError> {
     let at = 0u64
-    if body.len > 65536 || !sdp_preamble(body, mut at) { return .Err(.Invalid) }
+    if body.len > 65536 || !sdp_preamble(body, mut at, listen) { return .Err(.Invalid) }
     let payload_type = 0u8
     let rtpmap = false
     let control = false

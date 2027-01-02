@@ -28,14 +28,17 @@ def bye(ssrc=SSRC):
 
 
 class Client:
-    def __init__(self, port, channel=0, *, rcvbuf=None, path="/live"):
-        self.url = f"rtsp://127.0.0.1:{port}{path}"
+    def __init__(self, port, channel=0, *, rcvbuf=None, path="/live", tls=None):
+        scheme = "rtsp" if tls is None else "rtsps"
+        self.url = f"{scheme}://127.0.0.1:{port}{path}"
         self.socket = socket.socket()
         self.socket.settimeout(3)
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if rcvbuf:
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
         self.socket.connect(("127.0.0.1", port))
+        if tls is not None:
+            self.socket = tls.wrap_socket(self.socket, server_hostname="127.0.0.1", suppress_ragged_eofs=False)
         self.file = self.socket.makefile("rb")
         self.port = self.socket.getsockname()[1]
         self.channel = channel

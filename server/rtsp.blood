@@ -59,10 +59,14 @@ priv fn stream_name(path: view str) -> str {
     path.to_owned()
 }
 
-priv fn request_path(uri: str, mut target: Target) -> str {
+priv fn request_path(uri: str, mut target: Target, origin: str) -> str {
     if uri == "*" { return "*" }
     let path: view str = uri
-    if uri.starts_with("rtsp://") {
+    if !origin.is_empty() {
+        if !uri.starts_with(origin) { return "" }
+        path = uri[origin.len()..]
+        if !path.starts_with("/") { return "" }
+    } else if uri.starts_with("rtsp://") {
         let slash = uri.find_from("/", 7) ?? uri.len()
         let host: view str = uri[7..slash]
         if host != "127.0.0.1" {
@@ -101,13 +105,13 @@ priv fn session_id(value: str) -> str {
     id.to_owned()
 }
 
-priv fn request_status(line: str, fields: Map<str, str>, mut req: Request) -> u64 {
+priv fn request_status(line: str, fields: Map<str, str>, mut req: Request, origin: str) -> u64 {
     let parts = line.splitn(" ", 4)
     if parts.len() != 3 || !rtsp_token(parts[0]) || parts[1].is_empty() { return 400 }
     if !parts[2].starts_with("RTSP/") { return 400 }
     if parts[2] != "RTSP/1.0" { return 505 }
     req.method = parts[0].clone()
-    req.path = request_path(parts[1], mut req.target)
+    req.path = request_path(parts[1], mut req.target, origin)
     if req.path.is_empty() || (req.path == "*" && req.method != "OPTIONS") { return 404 }
     if !(req.target is .Aggregate) && req.method != "SETUP" { return 404 }
     if fields.get_view("session") is .Some(value) {
@@ -140,7 +144,7 @@ priv fn request_status(line: str, fields: Map<str, str>, mut req: Request) -> u6
     }
 }
 
-priv fn parse_request(header: [u8]) -> Request {
+priv fn parse_request(header: [u8], origin: str = "") -> Request {
     let req = Request {}
     if header.len < 4 || header.len > 16384 { return req }
     let complete = header[header.len - 4..].eq("\r\n\r\n")
@@ -169,6 +173,6 @@ priv fn parse_request(header: [u8]) -> Request {
             _ => {},
         }
     }
-    if complete && !req.cseq.is_empty() { req.status = request_status(line, fields, mut req) }
+    if complete && !req.cseq.is_empty() { req.status = request_status(line, fields, mut req, origin) }
     req
 }

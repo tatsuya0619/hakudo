@@ -1,0 +1,57 @@
+namespace hakudo
+
+priv struct AccessOptions {
+    listen: str = "",
+    cert: str = "",
+    key: str = "",
+    ca: str = "",
+    grants: str = "",
+}
+
+priv fn set_once(mut field: str, value: str) -> bool {
+    if !field.is_empty() || value.is_empty() || value.starts_with("--") { return false }
+    field = value.clone()
+    true
+}
+
+priv fn set_access(mut options: AccessOptions, flag: str, value: str) -> bool {
+    match flag {
+        "--listen" => set_once(mut options.listen, value),
+        "--tls-cert" => set_once(mut options.cert, value),
+        "--tls-key" => set_once(mut options.key, value),
+        "--client-ca" => set_once(mut options.ca, value),
+        "--grants" => set_once(mut options.grants, value),
+        _ => false,
+    }
+}
+
+priv fn valid_access(options: AccessOptions, resync: bool) -> bool {
+    if options.listen.is_empty() {
+        return options.cert.is_empty() && options.key.is_empty() && options.ca.is_empty() && options.grants.is_empty()
+    }
+    if resync || options.cert.is_empty() || options.key.is_empty() || options.ca.is_empty() || options.grants.is_empty() {
+        return false
+    }
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(options.listen) else { return false }
+    if ip.text() != options.listen { return false }
+    let a = ip.octets()
+    options.listen == "127.0.0.1" || a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31)
+        || (a[0] == 192 && a[1] == 168)
+}
+
+test "LAN access requires a single explicit listener and complete credentials" {
+    for address in ["127.0.0.1", "10.0.0.5", "172.16.0.1", "172.31.99.1", "192.168.1.9"] {
+        assert settings(["--listen", address.clone(), "--tls-cert", "leaf", "--tls-key", "key",
+            "--client-ca", "ca", "--grants", "file"], 81) is .Some(_)
+    }
+    for address in ["", "*", "0.0.0.0", "127.0.0.2", "172.15.0.1", "172.32.0.1", "192.0.2.1", "::1", "localhost"] {
+        assert settings(["--listen", address.clone(), "--tls-cert", "leaf", "--tls-key", "key",
+            "--client-ca", "ca", "--grants", "file"], 81) is .None
+    }
+    assert settings(["--listen", "127.0.0.1"], 81) is .None
+    assert settings(["--grants", "file"], 81) is .None
+    assert settings(["--listen", "10.0.0.1", "--listen", "127.0.0.1", "--tls-cert", "leaf",
+        "--tls-key", "key", "--client-ca", "ca", "--grants", "file"], 81) is .None
+    assert settings(["--listen", "127.0.0.1", "--resync", "1", "--tls-cert", "leaf",
+        "--tls-key", "key", "--client-ca", "ca", "--grants", "file"], 81) is .None
+}

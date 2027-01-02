@@ -1,0 +1,172 @@
+namespace hakudo
+
+priv const TLS_CONTEXT_BYTES: u64 = 2097152
+priv const TLS_PEER_BYTES: u64 = 131072
+priv const TLS_HANDSHAKE_BYTES: u64 = 262144
+priv const WANT_READ: i32 = -1
+priv const WANT_WRITE: i32 = -2
+
+@derive(Copy)
+@repr(transparent)
+priv struct TlsContext { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+priv struct TlsHandle { priv raw: u64 }
+
+priv extern service OpenSsl {
+    priv fn context(cert: [u8], key: [u8], ca: [u8], ip: [u8]) -> Option<TlsContext> = "hakudo_tls_context"
+    priv fn context_free(ctx: TlsContext) = "hakudo_tls_context_free"
+    priv fn open(ctx: TlsContext, fd: i32) -> Option<TlsHandle> = "hakudo_tls_open"
+    priv fn accept(c: TlsHandle, mut fingerprint: [u8]) -> i32 = "hakudo_tls_accept"
+    priv fn read(c: TlsHandle, mut data: [u8]) -> i32 = "hakudo_tls_read"
+    priv fn write(c: TlsHandle, first: [u8], second: [u8]) -> i32 = "hakudo_tls_write"
+    priv fn close(c: TlsHandle, graceful: i32) = "hakudo_tls_close"
+}
+
+@derive(Copy, Eq)
+priv enum TlsStep { AcceptRead, AcceptWrite, Ready, ReadOnWrite, WriteOnRead, WriteOnWrite }
+
+priv struct Tls {
+    handle: Option<TlsHandle> = .None,
+    step: TlsStep = .Ready,
+    identity: str = "",
+}
+
+priv fn negotiating(tls: Tls) -> bool {
+    tls.step is .AcceptRead | .AcceptWrite
+}
+
+priv fn tls_cost(tls: Tls) -> u64 {
+    if tls.handle.is_none() { return 0 }
+    if negotiating(tls) { return TLS_PEER_BYTES + TLS_HANDSHAKE_BYTES }
+    TLS_PEER_BYTES
+}
+
+priv fn read_grants(options: AccessOptions) -> Option<Vec<Grant>> needs { std.sys.Fs } {
+    if options.listen.is_empty() { return .Some(Vec.new<Grant>()) }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded(options.grants, GRANT_BYTES) else { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(data.view_of()) else { return .None }
+    parse_grants(text)
+}
+
+priv fn read_context(options: AccessOptions, ip: std.sys.Ipv4Addr) -> Option<TlsContext>
+    needs { std.sys.Fs, OpenSsl } {
+    let .Ok(cert) = try std.sys.Fs.read_regular_bounded(options.cert, 65536) else { return .None }
+    let .Ok(ca) = try std.sys.Fs.read_regular_bounded(options.ca, 65536) else { return .None }
+    let .Ok(key) = try std.sys.Fs.read_regular_bounded(options.key, 65536) else { return .None }
+    let ctx = OpenSsl.context(cert.view_of(), key.view_of(), ca.view_of(), ip.octets())
+    key.zeroize()
+    ctx
+}
+
+priv fn ready_to_read(mut p: Peer, mut b: Budget, l: Limits, now: u64) -> bool needs { OpenSsl } {
+    let .Some(handle) = p.tls.handle else { return p.readable }
+    if p.tls.step is .WriteOnRead | .WriteOnWrite { return false }
+    if p.tls.step is .AcceptWrite | .ReadOnWrite {
+        if !p.writable { return false }
+        p.writable = false
+        p.readable = true
+    }
+    if !p.readable || !negotiating(p.tls) { return p.readable }
+    p.readable = false
+    let fingerprint = [0u8; 32]
+    let rc = OpenSsl.accept(handle, mut fingerprint)
+    if rc == WANT_READ { p.tls.step = .AcceptRead; return false }
+    if rc == WANT_WRITE { p.tls.step = .AcceptWrite; return false }
+    if rc != 1 { terminate(mut p, "tls_handshake"); return false }
+    p.tls.identity = std.enc.hex_str_in(fingerprint, .Lower)
+    p.tls.step = .Ready
+    refund(mut b, TLS_HANDSHAKE_BYTES, false)
+    p.session.until = now + l.request_ns
+    p.readable = true
+    true
+}
+
+priv fn receive_tls(mut p: Peer, handle: TlsHandle) needs { OpenSsl } {
+    let start = p.rx.bytes.len()
+    let end = std.num.min(p.rx.bytes.cap(), start + 16384)
+    p.rx.bytes.resize(end, 0)
+    let rc = OpenSsl.read(handle, mut p.rx.bytes.slice_mut(start, end))
+    let count = if rc > 0 { rc.to_u64() } else { 0u64 }
+    p.rx.bytes.truncate(start + count)
+    p.tls.step = .Ready
+    if rc > 0 {
+        p.received += count
+        // OpenSSL may already have plaintext for the next turn without a new fd event.
+        p.readable = true
+    } else if rc == WANT_WRITE {
+        p.tls.step = .ReadOnWrite
+    } else if rc == 0 {
+        after_writes(mut p, "eof")
+    } else if rc != WANT_READ {
+        terminate(mut p, "tls_read")
+    }
+}
+
+// A TLS read can need a writable fd. Finish that operation before sending
+// the queue during shutdown or source replacement. Do not process more requests.
+priv fn finish_pending_read(mut p: Peer) needs { OpenSsl } {
+    if !p.drain || p.q.count == 0 || !p.writable || !(p.tls.step is .ReadOnWrite) { return }
+    if p.tls.handle is .Some(handle) {
+        receive_tls(mut p, handle)
+        if p.tls.step is .ReadOnWrite { p.writable = false }
+    }
+}
+
+priv fn can_write(p: Peer) -> bool {
+    match p.tls.step {
+        .Ready => p.watch is .Read || p.writable,
+        .WriteOnRead => p.readable,
+        .WriteOnWrite => p.writable,
+        _ => false,
+    }
+}
+
+priv fn interest(p: Peer) -> Watch {
+    match p.tls.step {
+        .AcceptRead | .WriteOnRead => .Read,
+        .AcceptWrite | .ReadOnWrite | .WriteOnWrite => .Write,
+        .Ready => if p.drain { .Write } else if p.q.count > 0 { .Both } else { .Read },
+    }
+}
+
+priv fn transmit_tls(handle: TlsHandle, p: Pending, offset: u64) -> i32 needs { OpenSsl } {
+    p.packet.body.with { bytes =>
+        if p.packet.kind is .Response {
+            OpenSsl.write(handle, bytes.view_of()[offset..], b"")
+        } else if offset >= 4 {
+            OpenSsl.write(handle, bytes.view_of()[offset - 4..], b"")
+        } else {
+            let header = [36u8, p.channel, (bytes.len() >> 8).to_u8(), bytes.len().to_u8()]
+            OpenSsl.write(handle, header[offset..], bytes.view_of())
+        }
+    }
+}
+
+test "TLS retry interest follows OpenSSL even when another event is pending" {
+    provide { std.sys.Net.Live } {
+        let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        let l = Limits {}
+        let p = Peer {
+            fd: move fd, token: 2, port: 0, session: Session { until: 90 },
+            q: new_queue(l), rx: new_input(l), readable: true,
+        }
+        p.tls.step = .AcceptWrite
+        assert interest(p) is .Write && deadline(p, l) == 90 && !can_write(p)
+        p.tls.step = .ReadOnWrite
+        assert interest(p) is .Write && deadline(p, l) == 90 && !can_write(p)
+        p.tls.step = .WriteOnWrite
+        assert interest(p) is .Write && deadline(p, l) == 90 && !can_write(p)
+        p.writable = true
+        assert can_write(p)
+        p.tls.step = .WriteOnRead
+        assert interest(p) is .Read && deadline(p, l) == 0 && can_write(p)
+        p.readable = false
+        assert !can_write(p) && deadline(p, l) == 90
+        let b = Budget {}
+        let Peer { fd, q, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+        close_queue(move q, mut b, 0)
+    }
+}

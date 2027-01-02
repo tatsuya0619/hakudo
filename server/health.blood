@@ -1,0 +1,52 @@
+namespace hakudo
+
+priv fn health_due(src: Source, now: u64) -> bool {
+    src.health_at != 0 && now >= src.health_at
+}
+
+priv fn collect_health(mut src: Source, p: Peer) {
+    if p.session.generation != src.path.owner { return }
+    if !p.reason.is_empty() {
+        if p.token == src.path.owner { src.health_at = 0 }
+        return
+    }
+    if is_reader(p.session) { src.health_viewers += 1 }
+}
+
+priv fn health_line(src: Source, interval: u64, now: u64) -> str {
+    let age = now - src.progress_at
+    let state = if age >= 2 * interval { "stalled" } else if src.frames == 0 { "starting" } else { "flowing" }
+    let msg = "event=health path_id=${src.path.path_id} gen=${src.path.owner} state=$state viewers=${src.health_viewers}"
+    msg.push(" rtp=${src.input.received} frames=${src.frames} idr=${src.keys} missing=${src.input.lost} damaged=${src.damaged}")
+    msg.push(" duplicate=${src.duplicate} late=${src.late} incomplete=${src.incomplete} frame_age_ms=${age / MS}")
+    msg
+}
+
+priv fn log_health(mut stats: Stats, mut src: Source, interval: u64, now: u64) needs { std.os.Libc } {
+    log_line(mut stats, health_line(src, interval, now))
+    src.health_viewers = 0
+    src.health_at = now + interval
+}
+
+test "a stalled publication needs a complete frame to recover" {
+    let src = Source { progress_at: 10, health_at: 110 }
+    assert !health_due(Source {}, 1000)
+    assert !health_due(src, 109) && health_due(src, 110)
+    assert health_line(src, 100, 209).contains(" state=starting ")
+    assert health_line(src, 100, 210).contains(" state=stalled ")
+    src.frames = 1
+    src.progress_at = 215
+    assert health_line(src, 100, 414).contains(" state=flowing ")
+    assert health_line(src, 100, 415).contains(" state=stalled ")
+}
+
+test "the largest health counters fit in one log line" {
+    let n = std.u64.MAX
+    let src = Source {
+        path: Publication { path_id: n, owner: n }, input: RtpState { received: n, lost: n },
+        health_viewers: n, frames: n, keys: n, damaged: n, duplicate: n, late: n, incomplete: n,
+    }
+    let line = health_line(src, 100 * MS, n)
+    assert line.contains(" path_id=$n gen=$n ")
+    assert line.len() < 512
+}

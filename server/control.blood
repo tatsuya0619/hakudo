@@ -21,6 +21,7 @@ priv struct Session {
 
 priv struct Publication {
     name: str = "",
+    path_id: u64 = 0,
     owner: u64 = 0,
     live: bool = false,
     ssrc: u32 = 0,
@@ -41,6 +42,7 @@ priv fn status_text(status: u64) -> str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         415 => "Unsupported Media Type",
         454 => "Session Not Found",
@@ -78,7 +80,7 @@ priv fn sdp_reason(error: SdpError) -> str {
 }
 
 priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Request,
-    body: [u8], mut reason: str) -> u64 needs { std.sys.Random } {
+    body: [u8], mut reason: str, listen: str = "") -> u64 needs { std.sys.Random } {
     reason = if req.status == 415 { "unsupported_content_type" } else { "rtsp_error" }
     if req.status != 200 { return req.status }
     let .Some(n) = decimal(req.cseq) else { return 400 }
@@ -93,7 +95,7 @@ priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Req
     if req.method == "SETUP" { return session_setup(mut s, req) }
     if req.method == "ANNOUNCE" {
         if !(s.stage is .Idle) || stream.owner != 0 { return 455 }
-        let video = match parse_sdp(body) {
+        let video = match parse_sdp(body, listen) {
             .Ok(value) => move value,
             .Err(error) => {
                 reason = sdp_reason(error)
@@ -147,7 +149,8 @@ priv fn response(req: Request, status: u64, s: Session, stream: Publication, l: 
             "OPTIONS" => reply.push("Public: OPTIONS, ANNOUNCE, DESCRIBE, SETUP, RECORD, PLAY, GET_PARAMETER, TEARDOWN\r\n"),
             "DESCRIBE" => {
                 if stream.video is .Some(video) {
-                    reply.push("Content-Base: rtsp://127.0.0.1:${l.port}${stream.name}/\r\nContent-Type: application/sdp\r\n")
+                    let origin = if l.origin.is_empty() { "rtsp://127.0.0.1:${l.port}" } else { l.origin.clone() }
+                    reply.push("Content-Base: $origin${stream.name}/\r\nContent-Type: application/sdp\r\n")
                     reply.push("Content-Length: ${video.text.len()}\r\n\r\n")
                     reply.push(video.text)
                     return reply

@@ -2,6 +2,8 @@
 
 **Accepted on 2027-01-01 JST.** The initial target was a Mac with Apple Silicon. [ADR 0013](0013-linux-playback.md) adds Ubuntu and verifies video playback in all 3 environments.
 
+[ADR 0017](0017-protected-access.md) adds OpenSSL to the shell and protected playback to CI.
+
 The [Blood 0.0.30 upgrade](../benchmarks/blood-0-0-30.md) replaces the original 0.0.26 pin. See the [current build instructions](../development.md#tools-and-test-environments).
 
 ## Context

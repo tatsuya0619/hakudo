@@ -2,6 +2,8 @@
 
 **Linux support and video tests approved on 2027-01-01 JST.** This extends the development environment and CI in [ADR 0012](0012-nix-ci.md). [ADR 0014](0014-linux-static.md) adds checks for a statically linked Linux build alongside the standard build.
 
+[ADR 0017](0017-protected-access.md) replaces the glibc release build with a single static executable on Linux.
+
 The [Blood 0.0.30 upgrade](../benchmarks/blood-0-0-30.md) replaces the original 0.0.26 pin. See the [current build instructions](../development.md#tools-and-test-environments).
 
 ## Context

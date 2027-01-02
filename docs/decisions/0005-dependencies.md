@@ -2,6 +2,8 @@
 
 **Accepted on 2026-12-30 JST** · [Version pinning and distribution research](../research/distribution.md)
 
+[ADR 0017](0017-protected-access.md) extends the dependency review to static OpenSSL and explicit credentials for protected access.
+
 **Update on 2027-01-01.** [ADR 0010](0010-oss-distribution.md) adopted the stretch goal below as the Mac distribution policy. The requirement for runtime dependencies still applies.
 
 ## Context

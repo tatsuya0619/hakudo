@@ -14,7 +14,7 @@ from fixture import listener, probe
 from run import server, terminate
 
 
-def watch(url, directory, publisher):
+def watch(url, directory, publisher, *, extra_args=()):
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIODRIVER="dummy")
     cmd = [
         "ffplay",
@@ -27,6 +27,7 @@ def watch(url, directory, publisher):
         "showinfo",
         "-rtsp_transport",
         "tcp",
+        *extra_args,
         url,
     ]
     start = time.monotonic_ns()

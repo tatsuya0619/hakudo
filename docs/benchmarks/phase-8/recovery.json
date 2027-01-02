@@ -1,0 +1,87 @@
+{
+  "showinfo_sha256": {
+    "60": "737bac4d9e0d7add153e758c2cfacfce5dac3e62dc2fc6e383f323bc87a895a6",
+    "120": "5f966c8e8d5e516c9bcc32a4e850f3f7fb50cce2e9bf1c37c78082b41ce155f7"
+  },
+  "retry_ms": 100,
+  "rounds": [
+    {
+      "planned": {
+        "reason": "eof",
+        "attempts": 1,
+        "start_frame": 62,
+        "observed_to_decode_ms": 2933.752,
+        "launch_to_decode_ms": 2829.426,
+        "frames": 120
+      },
+      "slow": {
+        "reason": "queue_timeout",
+        "attempts": 1,
+        "start_frame": 154,
+        "observed_to_decode_ms": 1891.341,
+        "launch_to_decode_ms": 1787.976,
+        "frames": 60
+      },
+      "stop": {
+        "reason": "queue_timeout",
+        "attempts": 1,
+        "start_frame": 123,
+        "observed_to_decode_ms": 2920.804,
+        "launch_to_decode_ms": 2814.31,
+        "frames": 60
+      }
+    },
+    {
+      "planned": {
+        "reason": "eof",
+        "attempts": 1,
+        "start_frame": 63,
+        "observed_to_decode_ms": 2930.727,
+        "launch_to_decode_ms": 2821.264,
+        "frames": 120
+      },
+      "slow": {
+        "reason": "queue_timeout",
+        "attempts": 1,
+        "start_frame": 154,
+        "observed_to_decode_ms": 1897.487,
+        "launch_to_decode_ms": 1786.929,
+        "frames": 60
+      },
+      "stop": {
+        "reason": "queue_timeout",
+        "attempts": 1,
+        "start_frame": 123,
+        "observed_to_decode_ms": 2921.026,
+        "launch_to_decode_ms": 2813.012,
+        "frames": 60
+      }
+    },
+    {
+      "planned": {
+        "reason": "eof",
+        "attempts": 1,
+        "start_frame": 63,
+        "observed_to_decode_ms": 2932.743,
+        "launch_to_decode_ms": 2826.899,
+        "frames": 120
+      },
+      "slow": {
+        "reason": "queue_timeout",
+        "attempts": 1,
+        "start_frame": 156,
+        "observed_to_decode_ms": 1886.49,
+        "launch_to_decode_ms": 1776.038,
+        "frames": 60
+      },
+      "stop": {
+        "reason": "queue_timeout",
+        "attempts": 1,
+        "start_frame": 124,
+        "observed_to_decode_ms": 2913.61,
+        "launch_to_decode_ms": 2803.242,
+        "frames": 60
+      }
+    }
+  ]
+}

@@ -22,13 +22,15 @@ def build(work):
     target = work / "server"
     target.mkdir()
     source = ROOT / "server"
-    for path in [source / "package.lock", *source.glob("*.blood")]:
+    for path in [source / "package.lock", *source.glob("*.blood"), *source.glob("*.c")]:
         shutil.copyfile(path, target / path.name)
+    (work / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "build", work / "scripts")
     env = os.environ.copy()
     for key in ("BLOOD_TOOLCHAIN", "BLOOD_STD_STORE", "BLOOD_CPU", "BLOOD_CC", "MACOSX_DEPLOYMENT_TARGET"):
         env.pop(key, None)
     env["BLOOD_THREADS"] = "2"
-    subprocess.run(["blood", "--frozen", "build", "--release"], cwd=target, env=env, check=True)
+    subprocess.run(["./scripts/build"], cwd=work, env=env, check=True)
     return target / "hakudo"
 
 

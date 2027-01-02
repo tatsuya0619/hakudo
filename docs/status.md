@@ -1,8 +1,16 @@
 # Project status
 
-**Hakudo is an experimental RTSP relay.** Build it from source to share multiple H.264 streams with viewers on the same host. See the [source publication checks](release.md#source-publication), [current limits](relay.md), and [development priorities](roadmap.md#next-steps).
+**Hakudo is an experimental RTSP relay.** Build it from source to share multiple H.264 streams on the same host or over [mutually authenticated TLS on a controlled private LAN](protected-access.md). See the [source publication checks](release.md#source-publication), [current limits](relay.md), and [development priorities](roadmap.md#next-steps).
 
-[Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [compares decoded video from two FFplay viewers](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
+[Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [verifies decoded video in both modes](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
+
+## Phase 8
+
+The [Phase 8 implementation](phases/08-protected-access.md) is ready for review. One executable per OS and CPU includes OpenSSL 3.5.9. [ADR 0017](decisions/0017-protected-access.md) explains the choice. The default still accepts unauthenticated RTSP only on loopback. Set [all five access options](protected-access.md#start-the-relay) for RTSPS. A client needs a trusted certificate and a grant for the requested path and role. Restart the relay to change grants.
+
+Enable [stream health](relay.md#monitor-frame-progress) with `--health-ms`. The [verification record](benchmarks/phase-8.md) covers a stalled publisher alongside 99 active ones, authenticated playback, denied clients, connection limits and the effect of TLS on delivery. In [five pairs of 1,000-viewer trials](benchmarks/phase-8.md#results) on the Mac mini, both modes delivered every packet. With TLS, median peak RSS reached 71.41 MiB and pooled RTP p99 reached 16.37 ms, compared with 12.41 MiB and 12.88 ms on local RTSP. We set the process budget to 256 MiB for both. The [default budget](benchmarks/phase-8.md#admission-with-default-limits) can reject connections well before the configured socket limit.
+
+The [client probes](research/protected-access.md) use the pinned FFmpeg and FFplay builds. Tests on virtual interfaces do not establish performance on a physical LAN. Review these limits before starting Phase 9 audio work.
 
 ## Blood upgrade
 
@@ -24,7 +32,7 @@ The [publishing example](../README.md#2-publish-with-ffmpeg) now leaves both set
 
 ## What we have verified
 
-On Ubuntu, we test TCP connections and decoding with both the default glibc build and the [static musl build](development.md#build-a-static-linux-executable). Linux distribution remains undecided. The `--resync 1` option and process performance measurements still require macOS. The Mac performance and endurance results below apply only to the tested Mac setups.
+On Ubuntu, we test TCP connections and decoding with the [static musl executable](development.md#build-a-static-linux-executable). Linux distribution remains undecided. The `--resync 1` experiment requires plaintext RTSP on macOS. Process performance measurements also require macOS. The Mac performance and endurance results below apply only to the tested Mac setups.
 
 In the [Mac mini checks after the rename](release.md#checks-after-the-hakudo-rename), `hakudo` ran as a single executable. Both FFplay viewers matched the reference for all 180 frames. All 4 conditions in the [short comparison with 100 viewers](benchmarks/hakudo-smoke/summary.json) met the delivery and measurement criteria.
 
@@ -42,7 +50,7 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Review the [Blood upgrade](benchmarks/blood-0-0-30.md) before deciding whether to start [Phase 8](roadmap.md#next-steps). Keep the listener on loopback pending a review of access rules and transport protection. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
+1. [Phase 8](phases/08-protected-access.md) follows the [Blood upgrade](benchmarks/blood-0-0-30.md). Review the client identity, permissions, transport and monitoring checks before moving on. Audio is planned for Phase 9, followed by upstream RTSP sources and H.265 in Phase 10.
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 

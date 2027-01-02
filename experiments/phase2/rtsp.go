@@ -15,14 +15,14 @@ import (
 )
 
 type viewer struct {
-	conn   *net.TCPConn
+	conn   net.Conn
 	reader *bufio.Reader
 	sdp    []byte
 	ssrc   uint32
 	rcvbuf int
 }
 
-func publish(addr string, sdp []byte) (*net.TCPConn, error) {
+func publish(addr string, sdp []byte) (net.Conn, error) {
 	if len(sdp) == 0 {
 		return nil, fmt.Errorf("empty publisher SDP")
 	}
@@ -49,7 +49,7 @@ func handshake(addr string, sdp []byte) (*viewer, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &viewer{conn: conn.(*net.TCPConn), reader: bufio.NewReaderSize(conn, 16384)}
+	v := &viewer{conn: conn, reader: bufio.NewReaderSize(conn, 16384)}
 	if err = conn.SetDeadline(deadline); err == nil {
 		err = v.start("rtsp://"+addr+"/live", sdp)
 	}
@@ -64,7 +64,15 @@ func handshake(addr string, sdp []byte) (*viewer, error) {
 }
 
 func (v *viewer) readBuffer() (int, error) {
-	raw, err := v.conn.SyscallConn()
+	conn := v.conn
+	if wrapped, ok := conn.(interface{ NetConn() net.Conn }); ok {
+		conn = wrapped.NetConn()
+	}
+	tcp, ok := conn.(*net.TCPConn)
+	if !ok {
+		return 0, fmt.Errorf("expected TCP socket, got %T", conn)
+	}
+	raw, err := tcp.SyscallConn()
 	if err != nil {
 		return 0, err
 	}

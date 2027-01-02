@@ -5,6 +5,7 @@ priv enum Watch { Read, Both, Write }
 
 priv linear struct Peer {
     fd: std.os.Fd,
+    tls: Tls = Tls {},
     token: u64,
     port: u16,
     session: Session,
@@ -47,11 +48,19 @@ priv fn queue_reply(mut p: Peer, mut b: Budget, l: Limits, reply: str, now: u64)
 priv fn handle_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
     head: Request, size: u64, now: u64) needs { std.sys.Random } {
     let reason = ""
-    let status = if p.slot == UNBOUND {
-        open_request(mut p, mut paths, mut b, l, head, size, mut reason)
+    let status = if head.status != 200 {
+        reason = if head.status == 415 { "unsupported_content_type" } else { "rtsp_error" }
+        head.status
+    } else if authorized_path(l, p, head) is .Some(path_id) {
+        if p.slot == UNBOUND {
+            open_request(mut p, mut paths, mut b, l, head, size, path_id, mut reason)
+        } else {
+            let body = p.rx.bytes.view_of()[p.rx.header..size]
+            transition(mut p.session, mut paths[p.slot].source.path, p.token, head, body, mut reason, l.access.listen)
+        }
     } else {
-        let body = p.rx.bytes.view_of()[p.rx.header..size]
-        transition(mut p.session, mut paths[p.slot].source.path, p.token, head, body, mut reason)
+        reason = "forbidden"
+        403u64
     }
     p.status = status
     if p.slot == UNBOUND {
@@ -74,12 +83,17 @@ priv fn handle_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l:
     if head.method == "RECORD" || head.method == "PLAY" {
         p.session.report_at = now + l.report_ns
     }
+    if head.method == "RECORD" {
+        paths[p.slot].source.progress_at = now
+        if l.health_ns != 0 { paths[p.slot].source.health_at = now + l.health_ns }
+    }
 }
 
-priv fn receive(mut p: Peer) needs { std.sys.Net } {
+priv fn receive(mut p: Peer) needs { OpenSsl, std.sys.Net } {
     p.readable = false
     let room = p.rx.bytes.cap() - p.rx.bytes.len()
     if room == 0 { return }
+    if p.tls.handle is .Some(handle) { receive_tls(mut p, handle); return }
     match (try std.sys.Net.recv_upto(p.fd, mut p.rx.bytes, room)) {
         .Ok(0) => after_writes(mut p, "eof"),
         .Ok(n) => p.received += n,
@@ -92,7 +106,7 @@ priv fn pending_frame(p: Peer, paths: Vec<PathState>) -> bool {
 }
 
 priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits, now: u64)
-    -> u64 needs { std.sys.Net, std.sys.Random } {
+    -> u64 needs { OpenSsl, std.sys.Net, std.sys.Random } {
     if p.readable && p.rx.bytes.is_empty() { receive(mut p) }
     for _i in 0u64..16 {
         if !p.reason.is_empty() || pending_frame(p, paths) { break }
@@ -108,7 +122,7 @@ priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limi
             },
             .Reject { reason } => {
                 if reason == "header_length" {
-                    let head = parse_request(p.rx.bytes.view_of()[..l.header_bytes])
+                    let head = parse_request(p.rx.bytes.view_of()[..l.header_bytes], l.origin)
                     head.status = 400
                     handle_request(mut p, mut paths, mut b, l, head, p.rx.header, now)
                     if p.drain { p.reason = reason.clone() }
@@ -147,7 +161,7 @@ priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limi
 }
 
 priv fn write_turn(mut p: Peer, mut poll: std.sys.Poller, mut b: Budget, l: Limits, batch: [u8], now: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    needs { OpenSsl, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
     if !p.reason.is_empty() && !p.drain { return }
     // If a writable socket cannot fit a frame, watch for reads and retry before the deadline.
     if p.q.probe_at != 0 && !p.drain {
@@ -158,16 +172,19 @@ priv fn write_turn(mut p: Peer, mut poll: std.sys.Poller, mut b: Budget, l: Limi
         }
         p.q.probe_at = 0
     }
-    if p.q.count > 0 && (p.watch is .Read || p.writable) {
+    if p.q.count > 0 && can_write(p) {
+        let retry = !(p.tls.step is .Ready)
         p.writable = false
-        let err = flush(p.fd, mut p.q, mut b, l, batch)
+        let err = flush(p.fd, mut p.tls, mut p.q, mut b, l, batch)
+        if !(p.tls.step is .Ready) { p.readable = false }
+        else if retry { p.readable = true }
         if l.resync && err == "queue_timeout" {
             expire_queue(mut p, mut b, l, std.sys.Clock.now())
             if !p.reason.is_empty() { return }
         } else if !err.is_empty() { terminate(mut p, err); return }
     }
     if p.drain && p.q.count == 0 { return }
-    let want: Watch = if p.drain { .Write } else if p.q.count > 0 { .Both } else { .Read }
+    let want = interest(p)
     if want == p.watch { return }
     let flags = match want {
         .Read => std.sys.Interest.of(.Readable),
@@ -182,6 +199,7 @@ priv fn write_turn(mut p: Peer, mut poll: std.sys.Poller, mut b: Budget, l: Limi
 priv fn check_timeout(mut p: Peer, mut b: Budget, l: Limits, now: u64) {
     expire_queue(mut p, mut b, l, now)
     if !p.reason.is_empty() { return }
+    if negotiating(p.tls) && now >= p.session.until { terminate(mut p, "handshake_timeout"); return }
     if p.rx.since != 0 && now >= p.rx.since + l.request_ns { terminate(mut p, "request_timeout"); return }
     if p.session.wait_at != 0 || p.q.resume_at != 0 {
         let at = wait_deadline(p.session, p.q, l)
@@ -201,10 +219,10 @@ priv fn check_timeout(mut p: Peer, mut b: Budget, l: Limits, now: u64) {
 priv fn deadline(p: Peer, l: Limits) -> u64 {
     if p.drain {
         // If the publisher closed first, process the peer again before watching for writes.
-        if p.watch is .Read || p.q.count == 0 { return 0 }
+        if (p.watch is .Read && p.tls.step is .Ready) || p.q.count == 0 { return 0 }
         return oldest(p.q) + l.queue_ns
     }
-    if p.readable { return 0 }
+    if p.readable && !(p.tls.step is .AcceptWrite | .ReadOnWrite | .WriteOnWrite) { return 0 }
     let at = p.session.until
     if p.rx.since != 0 { at = std.num.min(at, p.rx.since + l.request_ns) }
     if p.q.probe_at != 0 { at = std.num.min(at, p.q.probe_at) }

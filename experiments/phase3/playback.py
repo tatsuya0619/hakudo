@@ -22,11 +22,11 @@ def last_frame(directory):
 
 
 @contextmanager
-def publish(url, directory, *, ffmpeg_defaults):
+def publish(url, directory, *, ffmpeg_defaults, extra_args=()):
     progress = directory / "progress.log"
     cmd = interop.playback_command(realtime=True, ffmpeg_defaults=ffmpeg_defaults)
     with progress.open("wb") as output, (directory / "ffmpeg.log").open("wb") as err:
-        publisher = subprocess.Popen([*cmd, url], stdin=subprocess.DEVNULL, stdout=output, stderr=err)
+        publisher = subprocess.Popen([*cmd, *extra_args, url], stdin=subprocess.DEVNULL, stdout=output, stderr=err)
         try:
             until = time.monotonic() + 10
             while time.monotonic() < until and publisher.poll() is None:

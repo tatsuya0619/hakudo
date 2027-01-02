@@ -1,0 +1,73 @@
+namespace hakudo
+
+test "grants require the exact certificate fingerprint, path and role" {
+    let cam = "0123456789abcdef".repeat(4)
+    let bob = "b".repeat(64)
+    let eve = "e".repeat(64)
+    assert grant_for(Vec.new<Grant>(), bob, "/live", .View).is_none()
+    let text = "# cameras\r\n\t\n1 /live publish $cam\n1 /live view $bob\r\n"
+    text.push("  # second camera\n2147483647\t/live/b  view $cam\n1 /live view $eve")
+    let .Some(grants) = parse_grants(text) else { assert false; return }
+    assert grant_for(grants, cam, "/live", .Publish) == .Some(1)
+    assert grant_for(grants, cam, "/live", .View).is_none()
+    assert grant_for(grants, bob, "/live", .View) == .Some(1)
+    assert grant_for(grants, bob, "/live", .Publish).is_none()
+    assert grant_for(grants, eve, "/live", .View) == .Some(1)
+    assert grant_for(grants, cam, "/live/b", .View) == .Some(2147483647)
+    assert grant_for(grants, cam, "/live/b", .Publish).is_none()
+    for path in ["/Live", "/live/", "/live/b", "/live/a", "/other", "*"] {
+        assert grant_for(grants, bob, path, .View).is_none()
+    }
+    for identity in ["", "b", "c".repeat(64), "*"] {
+        assert grant_for(grants, identity, "/live", .View).is_none()
+    }
+}
+
+test "grants allow explicit dual roles and reject duplicates and conflicting path IDs" {
+    let cert = "a".repeat(64)
+    let other = "b".repeat(64)
+    let first = "1 /live publish $cert\n"
+    let .Some(grants) = parse_grants("${first}1 /live view $cert\n") else { assert false; return }
+    assert grant_for(grants, cert, "/live", .Publish) == .Some(1)
+    assert grant_for(grants, cert, "/live", .View) == .Some(1)
+    for row in ["1 /live publish $cert", "01 /live publish $cert", "2 /live view $other", "1 /other view $other"] {
+        assert parse_grants("$first$row").is_none()
+    }
+}
+
+test "grants reject empty tables and any malformed row" {
+    let cert = "a".repeat(64)
+    assert parse_grants("").is_none()
+    assert parse_grants("2 /b view $cert\r").is_none()
+    assert parse_grants("# no grants\n\r\n").is_none()
+    for row in [
+        "0 /b view", "+1 /b view", "-1 /b view", "2.0 /b view",
+        "2_1 /b view", "2147483648 /b view", "18446744073709551616 /b view",
+        "2 * view", "2 /b/* view", "2 /b/ view", "2 /a/../b view",
+        "2 /b?query view", "2 /b/trackID=0 view", "2 /b View", "2 /b play",
+        "2 /b", "2 /b view extra", "2 /b\rview", "2 /b view $cert\r3 /c view",
+    ] {
+        assert parse_grants("1 /a publish $cert\n$row $cert").is_none()
+    }
+    for invalid in ["", "*", "a".repeat(63), "A".repeat(64), "g".repeat(64), "é".repeat(32), "$cert # comment"] {
+        assert parse_grants("1 /a publish $cert\n2 /b view $invalid").is_none()
+    }
+}
+
+test "grants enforce the path, identity, file and table size limits" {
+    let name = "x".repeat(128)
+    let identity = "f".repeat(64)
+    assert parse_grants("1 /$name view $identity").is_some()
+    assert parse_grants("1 /${name}x view $identity").is_none()
+    let row = "1 /a view $identity"
+    assert parse_grants("${row}f").is_none()
+    let padding = "#".repeat(131072 - 1 - row.len())
+    let text = "$padding\n$row"
+    assert parse_grants(text).is_some()
+    assert parse_grants("$text\n").is_none()
+    let table = ""
+    for i in 1u64..513 { table.push("$i /cam/$i view $identity\n") }
+    let .Some(grants) = parse_grants(table) else { assert false; return }
+    assert grant_for(grants, identity, "/cam/512", .View) == .Some(512)
+    assert parse_grants("${table}513 /cam/513 view $identity").is_none()
+}

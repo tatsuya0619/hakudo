@@ -70,18 +70,19 @@ priv fn attach(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
 }
 
 priv fn open_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
-    req: Request, size: u64, mut reason: str) -> u64 needs { std.sys.Random } {
+    req: Request, size: u64, path_id: u64, mut reason: str) -> u64 needs { std.sys.Random } {
     let body = p.rx.bytes.view_of()[p.rx.header..size]
     let candidate = Publication {}
     let slot = if req.method == "ANNOUNCE" || req.method == "DESCRIBE" {
         find_path(paths, req.path)
     } else { UNBOUND }
     let status = if slot != UNBOUND && paths[slot].source.path.owner != 0 {
-        transition(mut p.session, mut paths[slot].source.path, p.token, req, body, mut reason)
+        transition(mut p.session, mut paths[slot].source.path, p.token, req, body, mut reason, l.access.listen)
     } else {
-        transition(mut p.session, mut candidate, p.token, req, body, mut reason)
+        transition(mut p.session, mut candidate, p.token, req, body, mut reason, l.access.listen)
     }
     if status != 200 || p.session.generation == 0 { return status }
+    candidate.path_id = path_id
     let error = attach(mut p, mut paths, mut b, l, slot, move candidate)
     if error.is_empty() { return 200 }
     reason = move error

@@ -6,13 +6,13 @@
 
 Run the publisher, Hakudo, and viewers on the same Apple Silicon Mac. Use only `127.0.0.1` for sending and receiving. Avoid concurrent load tests and builds. Allow about 2 hours 50 minutes for the full suite and account for power use and heat. Check `ulimit -n`. The server and load generator each need a file descriptor (FD) limit of at least 1,064.
 
-Use Blood, Python, Go, and FFmpeg from the [Phase 4 setup](phase-4-method.md). These 4 tests run without MediaMTX. Repeat the comparison separately. Run where `sysctl` and `libproc` can read the host's CPU information and test process resource use. Choose a new output directory for each run. Never append to existing results.
+For current builds, open the [Nix development shell](../development.md#set-up-the-development-environment-with-nix) from the repository root. These 4 tests run without MediaMTX. Repeat the comparison separately. Run where `sysctl` and `libproc` can read the host's CPU information and test process resource use. Choose a new output directory for each run. Never append to existing results.
 
 ```sh
-(cd server && BLOOD_THREADS=2 blood --frozen build --release)
-work=$(mktemp -d)
-python3 -Bu experiments/phase5/stability.py "$work/smoke" --short
-caffeinate -i python3 -Bu experiments/phase5/stability.py "$work/main"
+BLOOD_THREADS=2 ./scripts/build &&
+  work=$(mktemp -d) &&
+  python3 -Bu experiments/phase5/stability.py "$work/smoke" --short &&
+  caffeinate -i python3 -Bu experiments/phase5/stability.py "$work/main"
 ```
 
 Use `--short` to check connections, playback, and recording. To run a single workload, use a flag such as `--modes churn`. A short, incomplete, or skipped test cannot establish a pass for the whole suite. Each test starts a fresh Hakudo process with default settings. At the end, it checks resource release and republishes on the same process. Keep the files from any interrupted test and retry in a separate directory.
