@@ -2,7 +2,7 @@
 
 [Project status](status.md) · [Goals](vision.md) · [Development guide](development.md)
 
-Each phase links to its plan. After approving the [initial design](research/index.md), we used the [Phase 2 measurements](benchmarks/phase-2.md) to agree on the [MVP scope](decisions/0006-mvp-scope.md) and [performance targets](decisions/0007-performance-targets.md). We completed the [Phase 3 implementation and checks](benchmarks/phase-3.md) and the [Phase 4 comparison](benchmarks/phase-4.md).
+After approving the [initial design](research/index.md), we used the [Phase 2 measurements](benchmarks/phase-2.md) to agree on the [MVP scope](decisions/0006-mvp-scope.md) and [performance targets](decisions/0007-performance-targets.md). We completed the [Phase 3 implementation and checks](benchmarks/phase-3.md) and the [Phase 4 comparison](benchmarks/phase-4.md).
 
 We [removed the fixed connection limit](decisions/0009-connection-limits.md) and verified that connection count and memory budget can each limit admission independently. The [Phase 5 stability tests](benchmarks/phase-5.md) met the [criteria](decisions/0008-phase-5-scope.md) for 2 hours of continuous streaming, viewer turnover, slow readers, and stalled readers.
 
@@ -10,12 +10,19 @@ We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distr
 
 ## Next steps
 
-We [published the source](release.md#source-publication) on 2027-01-02 JST. The [current relay](relay.md) accepts one stream per process on the local machine. We plan to evaluate the following changes in order.
+We [published the source](release.md#source-publication) on 2027-01-02 JST. The [current relay](relay.md) handles one H.264 stream per process on the local machine. The order below is agreed. Each phase starts with its own plan and ends with a review of the evidence before we start the next one.
 
-1. **Multiple streams.** Allow independent paths in one process. Verify that the other paths keep running when a viewer stalls or a publisher disconnects. Compare one stream with 1,000 viewers against 100 streams with 10 viewers each. The second case needs 1,100 TCP connections including publishers. Use the same [connection and memory limits](development.md#set-connection-and-memory-limits) for both runs. Set `--max-connections` above the default of 1,024 to fit all 1,100 connections.
-2. **LAN access and authentication.** Define who may publish and watch each path. Review access controls and transport security before accepting connections from other machines. Keep loopback as the default.
-3. **Audio.** Test audio and video together, including synchronization when viewers join or reconnect.
-4. **Binary distribution.** Reassess practical use, target platforms, and the [release criteria](release.md#decisions-before-distribution). The owner decides separately whether to distribute v0.1.0.
+| Phase | What changes | What to verify before moving on |
+| --- | --- | --- |
+| [6. H.264 compatibility and diagnostics](phases/06-h264-compatibility.md) | Keep one video track. Handle B-frames, FFmpeg's default packet size and dynamic RTP payload types. Explain rejected input in the server log. | Match direct decoding with both the original and new publishing settings. Check loss recovery, input limits, rejection reasons and the cost of forwarding. |
+| 7. Multiple streams | Serve independent paths in one process. Keep publisher ownership, viewers and queues separate per path. Design the path and session model so a stream can later carry multiple tracks. | Stop one publisher, stall one viewer and exhaust one path's budget without interrupting other paths. Compare the two workloads below and review how to share process memory. |
+| 8. LAN access, authentication and monitoring | Keep loopback as the default. Define who may publish and watch each path, how to protect credentials and traffic, and which per-path counters to expose. | Review access control and transport security before enabling off-host use. Test allowed and denied clients and check that operators can identify a stalled path without sensitive log data. |
+| 9. Audio | Relay audio alongside H.264. Start with AAC and evaluate Opus. Give each track its own RTP and RTCP state. | Test audio and video together on join, after loss and on reconnect. Measure synchronization and drift over a long run. Keep video-only playback working. |
+| 10. RTSP pull and H.265 | Let Hakudo connect to an upstream RTSP source. Evaluate H.265 forwarding separately from the new source mode. | Test upstream loss and reconnect, then verify H.265 decoding and H.264 compatibility independently. Reassess scope and operating limits. |
+
+For Phase 7, compare one stream with 1,000 viewers against 100 streams with 10 viewers each. Including publishers, these need 1,001 and 1,100 connections. Use the same [connection and memory limits](development.md#set-connection-and-memory-limits) for both runs. Set `--max-connections` to at least 1,100 and check the file descriptor limit first.
+
+**Binary distribution remains on hold.** The owner decides separately whether to release v0.1.0 after reviewing platforms, practical use and [distribution requirements](release.md#decisions-before-distribution).
 
 ## Phase history
 

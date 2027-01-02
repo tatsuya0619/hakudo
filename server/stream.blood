@@ -75,7 +75,7 @@ priv fn close_frame(move f: Frame, mut b: Budget) {
 
 priv fn classify(mut src: Source, mut f: Frame, mut b: Budget, data: [u8], now: u64) -> RtpEvent {
     let .Some(video) = src.path.video else { return RtpEvent { kind: .Fatal } }
-    let event = rtp_packet(mut src.input, data, video.sps.view_of(), video.pps.view_of(), now)
+    let event = rtp_packet(mut src.input, data, video.payload_type, video.sps.view_of(), video.pps.view_of(), now)
     if src.input.ssrc == .Some(src.path.ssrc) { return RtpEvent { kind: .Fatal } }
     src.path.last_input = now
     if event.discard_frame {
@@ -97,6 +97,7 @@ priv fn ingest(mut src: Source, mut f: Frame, mut b: Budget, l: Limits, data: [u
         .Some(e) => e,
         .None => classify(mut src, mut f, mut b, data, now),
     }
+    if event.kind is .PayloadMismatch { return .Invalid("payload_type_mismatch") }
     if event.kind is .Fatal { return .Invalid("invalid_rtp") }
     if !(event.kind is .Include) { return .Done }
     if data.len + 4 > l.frame_bytes - f.bytes { return .Invalid("frame_bytes") }
@@ -142,8 +143,8 @@ priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget
     let data = if s.stage is .Recording && src.last_sr != 0 {
         rtcp_rr(src.path.ssrc, mut src.input, src.lsr, now - src.last_sr)
     } else if s.stage is .Playing && q.rtp > 0 {
-        let elapsed = now - q.last_rtp
-        let ts = (q.pts.to_u64() + elapsed / 100000 * 9 + elapsed % 100000 * 9 / 100000).to_u32()
+        // Keep the sender clock running even when later pictures arrive out of PTS order.
+        let ts = (q.first_pts.to_u64() + rtp_ticks(now - q.first_rtp_at)).to_u32()
         rtcp_sr(src.path.ssrc, std.sys.Clock.wall().ns.to_u64(), ts, q.rtp, q.octets)
     } else { return "" }
     let reason = queue_limit(q, l, data.len() + 4, now)

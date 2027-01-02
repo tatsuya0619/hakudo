@@ -63,8 +63,9 @@ When switching from an older version, rebuild in `server` and start `./hakudo`. 
 
 Follow the [test stream instructions](../README.md#watch-a-test-stream) to start the server, publish, and watch. If streaming fails, check the following.
 
-- Check for `libx264` support with `ffmpeg -hide_banner -encoders | grep ' libx264 '`. Keep `-pkt_size 1200`. The default packet size can exceed the 1,452 B limit.
+- Check for `libx264` support with `ffmpeg -hide_banner -encoders | grep ' libx264 '`. FFmpeg 9.0.2 can use its default B-frame and packet size settings. Keep `-an` and use frequent keyframes. The sample's 2-second interval fits the default 3-second wait for an IDR.
 - Use `rtsp://127.0.0.1:8554/live` for both the publisher and the viewer. Specify an IPv4 address. Viewing before the publisher starts returns `404`. Joining midstream can take about 2 seconds while waiting for the next IDR frame, plus FFplay startup and decoder setup.
+- For RTSP 415, check the [input diagnostics](relay.md#input-diagnostics) in the server log. If the relay reports `rtp_too_large`, check the sender's packet size and the relay's `--rtp-bytes` setting.
 - Run `./hakudo --help` to see limits and units. After Ctrl+C, `event=stopped` should report 0 for `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream`.
 
 By default, Hakudo disconnects a slow viewer if the send queue cannot stay within its limits. On macOS, `./hakudo --resync 1` lets you try [dropping unsent video and waiting for the next IDR on the same connection](relay.md#experimental-recovery-for-slow-viewers). Depending on when reads resume, [video may fail to return even while the connection stays open](benchmarks/phase-4.md#delaying-read-resumption-by-05-seconds). Use this option for comparison experiments.
@@ -89,7 +90,7 @@ ulimit -n
 
 ## Required PR and CI checks
 
-[GitHub Actions](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. Three [runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) run in parallel on macOS 26 arm64 and Ubuntu 24.04 x86_64 and arm64. Each builds and tests the server, then [checks decoded video](#verify-playback-without-a-display). The Ubuntu jobs also build the [static executable](#build-a-static-linux-executable) and repeat the TCP and playback tests with it. CI uploads no binaries or test video.
+[GitHub Actions](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. Three [runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) run in parallel on macOS 26 arm64 and Ubuntu 24.04 x86_64 and arm64. Each builds and tests the server, then [checks decoded video under both publishing profiles](#verify-playback-without-a-display). The Ubuntu jobs also build the [static executable](#build-a-static-linux-executable) and repeat the TCP and playback tests with it. CI uploads no binaries or test video.
 
 To use the same tools locally, run this command from the repository root.
 
@@ -151,7 +152,8 @@ If a build fails, an earlier executable may remain. Once the build succeeds, run
 ```sh
 binary="dist/linux-$(uname -m)-musl/hakudo"
 (ulimit -Sn 2048 && python3 -B experiments/phase3/test_relay.py --binary "$binary") &&
-  python3 -B experiments/phase3/playback.py "$(mktemp -d)/playback" --binary "$binary"
+  python3 -B experiments/phase3/playback.py "$(mktemp -d)/playback" --binary "$binary" &&
+  python3 -B experiments/phase3/playback.py "$(mktemp -d)/defaults" --binary "$binary" --ffmpeg-defaults
 ```
 
 Linux skips the 4 macOS-only tests of `--resync 1`. The [playback test](#verify-playback-without-a-display) uses the same criteria as the default build.
@@ -163,11 +165,14 @@ The Mac and Linux checks use the same procedure. After building with `./scripts/
 ```sh
 work=$(mktemp -d)
 python3 -B experiments/phase3/playback.py "$work/playback" --binary server/hakudo
+python3 -B experiments/phase3/playback.py "$work/defaults" --binary server/hakudo --ffmpeg-defaults
 ```
+
+The first command uses the original `-bf 0 -pkt_size 1200` input. The second omits just these two overrides. It checks that the reference includes packets larger than 1,452 B, no packets larger than 1,472 B and at least one backwards step in presentation time. Each profile has its own reference.
 
 In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 frames of 720p H.264 video at 30 fps. Two FFplay viewers join midstream and decode 180 frames each. The test compares the ordered frame checksums against a direct decode without the relay. SDL uses a dummy video driver, so the test does not assess display quality or playback smoothness.
 
-On success, look for `$work/playback/result.json`. If the test fails, check `server.log`, `ffmpeg.log`, `first/ffplay.log`, and `second/ffplay.log` in the same directory.
+On success, look for `$work/playback/result.json` and `$work/defaults/result.json`. If the test fails, check `server.log`, `ffmpeg.log`, `first/ffplay.log`, and `second/ffplay.log` in the same directory.
 
 ## Check stability and recovery
 
@@ -218,6 +223,7 @@ We used these steps for [Phase 3 streaming](benchmarks/phase-3.md) and [regressi
   work=$(mktemp -d)
   echo "$work"
   python3 -B experiments/phase3/playback.py "$work/playback"
+  python3 -B experiments/phase3/playback.py "$work/defaults" --ffmpeg-defaults
   python3 -B experiments/phase3/recovery.py "$work/recovery"
   python3 -B experiments/phase3/load.py "$work/load" --mediamtx "$mtx"
 )
@@ -227,7 +233,7 @@ We used these steps for [Phase 3 streaming](benchmarks/phase-3.md) and [regressi
 - [recovery.py](../experiments/phase3/recovery.py) tests reconnection after a planned departure, slow reads, and stalled reads 3 times each. After observing a disconnection in the log, it waits 100 ms and starts a new FFplay process once. Pass `--rounds 1` for 1 trial of each case.
 - [load.py](../experiments/phase3/load.py) captures the same video and checks it against the Phase 2 input before building the Go load generator. It tests steady-rate decoding, midstream joins, and planned reconnections on both servers. It also tests Hakudo with 1, 10, and 100 normal viewers and with 5 of 100 viewers reading slowly or stopping. Omit `--mediamtx` and its path to test only Hakudo. Use `--cases 1` for a short check.
 
-Choose a fresh output directory each time. The scripts write summaries to `playback/result.json`, `recovery/result.json`, and `load/summary.json`. If a trial fails, check its `server.log`, `ffmpeg.log`, `ffplay.log`, `sessions.json`, and `result.json`. Repeat measurements on both servers when the procedure or measurement code changes.
+Choose a fresh output directory each time. The scripts write summaries to `playback/result.json`, `defaults/result.json`, `recovery/result.json`, and `load/summary.json`. If a trial fails, check its `server.log`, `ffmpeg.log`, `ffplay.log`, `sessions.json`, and `result.json`. Repeat measurements on both servers when the procedure or measurement code changes.
 
 ## Verify Phase 2 results and tools
 

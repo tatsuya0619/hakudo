@@ -66,8 +66,19 @@ priv fn session_setup(mut s: Session, req: Request, pub_id: u64) -> u64 needs { 
     200
 }
 
+priv fn sdp_reason(error: SdpError) -> str {
+    match error {
+        .Invalid => "invalid_sdp",
+        .Audio => "unsupported_audio",
+        .Codec => "unsupported_codec",
+        .Tracks => "unsupported_tracks",
+        .PayloadType => "unsupported_payload_type",
+    }
+}
+
 priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Request,
-    body: [u8]) -> u64 needs { std.sys.Random } {
+    body: [u8], mut reason: str) -> u64 needs { std.sys.Random } {
+    reason = if req.status == 415 { "unsupported_content_type" } else { "rtsp_error" }
     if req.status != 200 { return req.status }
     let .Some(n) = decimal(req.cseq) else { return 400 }
     if s.cseq is .Some(last) && n <= last { return 400 }
@@ -78,7 +89,13 @@ priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Req
     if req.path != "/live" { return 404 }
     if req.method == "ANNOUNCE" {
         if !(s.stage is .Idle) || stream.owner != 0 { return 455 }
-        let .Some(video) = parse_sdp(body) else { return 415 }
+        let video = match parse_sdp(body) {
+            .Ok(value) => move value,
+            .Err(error) => {
+                reason = sdp_reason(error)
+                return 415
+            },
+        }
         let .Ok(random) = try std.sys.Random.bytes(4) else { return 503 }
         let ssrc = std.bytes.load_u32_be(random, 0)
         stream = Publication { owner: token, video: .Some(move video), ssrc }

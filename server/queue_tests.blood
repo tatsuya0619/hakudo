@@ -41,6 +41,42 @@ test "partial TCP writes still reserve the whole block until completion" {
     assert b.total == 0 && b.stream == 0 && b.refs == 0 && b.bodies == 0 && b.queued == 0
 }
 
+test "sender reports advance from the first complete write across PTS reordering and wrap" {
+    provide { std.sys.Clock.Test } {
+        let l = Limits { packets: 2 }
+        let q = new_queue(l)
+        let b = Budget {}
+        let s = Session { stage: .Playing, until: 0, rtcp: 1 }
+        let src = Source {}
+        for pts in [0xfffffff0u32, 8984, 2984] {
+            let packet = sample_rtp(q.rtp.to_u16(), pts, true, [0x41u8, 128])
+            let now = q.rtp * 50 * MS
+            if make_packet(mut b, l, packet, .Rtp, 0x10203040, pts, 2) is .Some(p) {
+                enqueue(mut q, mut b, move p, s.rtp, now)
+            } else { assert false }
+            advance(mut q, mut b, 17, now)
+            if now == 0 {
+                assert send_report(mut s, mut q, mut src, mut b, l, now) == ""
+                assert q.count == 1 && q.rtp == 0 && q.octets == 0
+            }
+            advance(mut q, mut b, 1, now + 50 * MS)
+        }
+        let elapsed = 200 * MS + 50_000
+        let at = 50 * MS + elapsed
+        assert send_report(mut s, mut q, mut src, mut b, l, at) == ""
+        if q.slots[q.head] is .Some(item) {
+            assert item.packet.kind is .Rtcp && item.channel == 1
+            item.packet.body.with { data =>
+                assert std.bytes.load_u32_be(data, 16) == 18_004 - 16
+                assert std.bytes.load_u32_be(data, 20) == 3
+                assert std.bytes.load_u32_be(data, 24) == 6
+            }
+        } else { assert false }
+        close_queue(move q, mut b, at)
+        assert b.total == 0 && b.refs == 0
+    }
+}
+
 test "wire output resumes inside the interleaving header or payload before control" {
     provide { std.sys.Net.Live, std.sys.Clock.Live } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
@@ -114,7 +150,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                 } else {
                     assert (try std.sys.Net.send(fd, f.batch.view_of()[..start])).is_ok()
                     advance(mut q, mut b, start, now)
-                    assert q.rtp == 1 && q.octets == 3 && q.pts == 450 && q.offset == start - 19
+                    assert q.rtp == 1 && q.octets == 3 && q.first_pts == 450 && q.offset == start - 19
                     assert q.count == 1 && q.bytes == 20 && b.refs == 3
                     stage_frame(mut f.batch, f.packets, 8)
                 }
@@ -122,7 +158,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                     enqueue(mut q, mut b, move reply, 0, now)
                 } else { assert false }
                 assert flush(fd, mut q, mut b, l, b"") == "" && q.count == 0
-                assert q.sent == expected.len() && q.rtp == 2 && q.octets == 7 && q.last_rtp >= now
+                assert q.sent == expected.len() && q.rtp == 2 && q.octets == 7 && q.first_rtp_at >= now
                 close_queue(move q, mut b, now)
                 let rx = std.bytes.Bytes.new()
                 while rx.len() < expected.len() {

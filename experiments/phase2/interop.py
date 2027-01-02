@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import time
+from itertools import pairwise
 from pathlib import Path
 
 from fixture import listener, probe
@@ -47,7 +48,7 @@ def watch(url, directory, publisher):
     return first / 1e6, len(hashes), hashlib.sha256(b"".join(hashes)).hexdigest()
 
 
-def command(limit, realtime):
+def command(limit, realtime, *, default_b_frames=False):
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats"]
     if realtime:
         cmd.extend(["-stats_period", "0.05", "-progress", "pipe:1", "-re"])
@@ -74,8 +75,7 @@ def command(limit, realtime):
             "2M",
             "-g",
             "60",
-            "-bf",
-            "0",
+            *(() if default_b_frames else ("-bf", "0")),
             "-sc_threshold",
             "0",
             "-x264-params",
@@ -91,18 +91,36 @@ def command(limit, realtime):
     return cmd
 
 
-def reference(*, frames=180):
+def playback_command(*, realtime, ffmpeg_defaults):
+    return command(not ffmpeg_defaults, realtime, default_b_frames=ffmpeg_defaults)
+
+
+def reference(*, frames=180, ffmpeg_defaults=False):
     """Decode directly from the selected IDR through the end of the stream."""
     if frames not in (60, 120, 180):
         raise ValueError("expected complete GOPs after the initial IDR")
     blocks = []
+    cmd = playback_command(realtime=False, ffmpeg_defaults=ffmpeg_defaults)
     with listener() as (sock, url):
-        sdp, _ = probe["exchange"](sock, url, command(True, False), blocks, max_blocks=8192, timeout=30)
-    starts, _ = probe["inspect_packets"](blocks, 1200, False)
+        sdp, _ = probe["exchange"](sock, url, cmd, blocks, max_blocks=8192, timeout=30)
+    starts, _ = probe["inspect_packets"](blocks, 1472 if ffmpeg_defaults else 1200, False)
     if len(starts) != 4:
         raise ValueError("expected four IDRs")
+    selected = blocks[starts[-(frames // 60)] :]
+    if ffmpeg_defaults:
+        # Check the packets viewers decode, excluding the four-byte interleaved header.
+        rtp = [b[4:] for b in selected if b[1] == 0]
+        largest = max(map(len, rtp))
+        timestamps = [int.from_bytes(p[4:8], "big") for p in rtp if p[1] & 0x80]
+        # Forward wrap of the RTP clock is not a backwards step.
+        backwards = sum((b - a) % (1 << 32) > (1 << 31) for a, b in pairwise(timestamps))
+        if largest <= 1452 or len(timestamps) != frames or not backwards:
+            raise ValueError(
+                f"unexpected FFmpeg defaults: max={largest}, markers={len(timestamps)}, backwards={backwards}"
+            )
+        print("RTP backwards timestamps", backwards)
     with listener() as (sock, url):
-        checksums = probe["decode"](sock, url, blocks[starts[-(frames // 60)] :], sdp, frames)
+        checksums = probe["decode"](sock, url, selected, sdp, frames)
     return hashlib.sha256(b"".join(checksums)).hexdigest()
 
 
