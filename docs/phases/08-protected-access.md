@@ -1,6 +1,6 @@
 # Phase 8. Protected LAN access and stream health
 
-[Roadmap](../roadmap.md#next-steps) · [Phase 7](07-multiple-streams.md) · [Stream ownership](../decisions/0016-multiple-streams.md)
+[Roadmap](../roadmap.md#next-steps) · [Phase 7](07-multiple-streams.md) · [Stream ownership](../decisions/0016-multiple-streams.md) · [Verification](../benchmarks/phase-8.md)
 
 **Goal.** Let an operator give one client permission to publish a stream and another permission to watch it across a controlled LAN. Identify a stream that has stopped producing complete video frames. Preserve the existing local build and its default listener on `127.0.0.1`.
 
@@ -8,7 +8,7 @@
 
 | Work in dependency order | Evidence needed for review |
 | --- | --- |
-| Review the transport, how the relay identifies clients, and the trust placed in each host. | Check the actual FFmpeg and FFplay builds. Record dependencies, how to provision access, how to revoke it and what happens with incomplete configuration. Keep plaintext on loopback. |
+| Review the transport, how the relay identifies clients, and the trust placed in each host. | Check the [actual FFmpeg and FFplay builds](../research/protected-access.md). Record dependencies, how to provision access, how to revoke it and what happens with incomplete configuration. Keep plaintext on loopback. |
 | Decide access before looking up a stream or reserving a publisher slot. | Check publish and view permissions independently for two paths. Cover an absent path, a busy path, replacement, a reused slot and requests on an existing session. Rejection must disclose no stream description and leave the next authorized operation possible. |
 | Protect RTSP control, interleaved RTP and RTCP across the network. | Exercise real traffic with allowed clients. Observe rejection of unauthorized clients. A failed setup must never open a fallback listener. Check handshake deadlines, slow readers, simultaneous paths and resource cleanup. |
 | Show operators which stream stopped making progress. | Stop a publisher's input while another keeps sending. Repeat with packets arriving but no complete frame. Correlate a numeric path ID and publication generation with frame progress, viewers and packet counters. Test recovery, replacement and a blocked log reader. Keep names, credentials and request bodies out of the log. |

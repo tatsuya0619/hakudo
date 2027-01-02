@@ -4,6 +4,12 @@
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [compares decoded video from two FFplay viewers](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
+## Phase 8
+
+[Stream health](relay.md#monitor-frame-progress) is available on the local relay with `--health-ms`. The [checks on macOS and Linux](benchmarks/phase-8.md) include a stalled publisher alongside 99 active ones. The [permission table](../server/access.blood) checks the identity, path and role in isolation. The local listener still accepts unauthenticated clients. Keep it on loopback and do not forward it.
+
+The [transport probes](research/protected-access.md) cover FFmpeg and FFplay client certificates and statically linked TLS libraries. Choose the connection method and review the trust boundary before enabling LAN use.
+
 ## Blood upgrade
 
 We updated the server and the Phase 1 prototype to Blood 0.0.30. The relay keeps its configured memory limits and checks buffer capacities after allocation. See the [compatibility and load checks](benchmarks/blood-0-0-30.md) and the [updated reservation examples](relay.md#how-the-reservations-work).
