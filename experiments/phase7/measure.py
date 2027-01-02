@@ -19,15 +19,11 @@ from host import BINARY, entries, relay, wait_for
 from load import fixture, macos, run, save, sha
 
 SHARED = ("go.mod", "rtsp.go", "stream.go")
-FLAGS = (
-    "--max-connections", LIMITS["max"],
-    "--process-bytes", LIMITS["process_limit"],
-    "--stream-bytes", LIMITS["stream_limit"],
-)
 
 
-def sources():
+def sources(extra=()):
     files = [
+        *extra,
         HERE.parent / "phase1/rtsp-probe.py",
         *(run.HERE / name for name in (*SHARED, "run.py", "fixture.py", "macos.py", "report.py")),
         *(HERE.parent / "phase3" / name for name in ("load.py", "host.py")),
@@ -36,12 +32,12 @@ def sources():
     return {str(p.relative_to(ROOT)): sha(p) for p in files}
 
 
-def prepare(out, binary, rounds):
+def prepare(out, binary, rounds, *, limits=LIMITS, extra=()):
     soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
-    if soft != resource.RLIM_INFINITY and soft < LIMITS["max"] + 64:
+    if soft != resource.RLIM_INFINITY and soft < limits["max"] + 64:
         raise ValueError("too few file descriptors, try ulimit -Sn 2048")
     out.mkdir(parents=True)
-    hashes = sources()
+    hashes = sources(extra)
     info = fixture.generate(out)
     check_input(info)
     report.peak_window(out / "input.rtp", info)
@@ -54,7 +50,7 @@ def prepare(out, binary, rounds):
     meta = {
         "rounds": rounds,
         "viewers": VIEWERS,
-        "limits": LIMITS,
+        "limits": limits,
         "host": platform.platform(),
         "cores": os.cpu_count(),
         "fd_limit": soft,
@@ -105,16 +101,26 @@ def check_log(rows, paths, info):
     }
 
 
-def trial(binary, out, meta, rep, paths):
-    directory = out / f"{rep:02}-{paths}"
+def trial(binary, out, meta, rep, paths, *, transport=None, server_args=(), loader_args=()):
+    limits = meta["limits"]
+    flags = (
+        "--max-connections", limits["max"],
+        "--process-bytes", limits["process_limit"],
+        "--stream-bytes", limits["stream_limit"],
+    )
+    directory = out / f"{rep:02}-{transport or paths}"
     row = dict(rep=rep, paths=paths, started=time.strftime("%Y-%m-%dT%H:%M:%S%z"), mode="setup")
+    if transport:
+        row["case"] = transport
     try:
-        with relay(binary, directory, *FLAGS) as (port, proc):
+        with relay(binary, directory, *flags, *server_args) as (port, proc):
             ready = wait_for(directory, "ready")
-            if any(int(ready[k]) != v for k, v in LIMITS.items()):
+            if ready.get("transport", "rtsp") != (transport or "rtsp"):
+                raise ValueError("unexpected listener transport")
+            if any(int(ready[k]) != v for k, v in limits.items()):
                 raise ValueError("unexpected effective limits")
             row["fd_before"] = macos.process(proc.pid)[2]
-            cmd = [out / "load", "-port", str(port), "-paths", str(paths)]
+            cmd = [out / "load", "-port", str(port), "-paths", str(paths), *loader_args]
             row["mode"] = "load"
             with (directory / "load.log").open("wb") as err:
                 child = subprocess.Popen(
@@ -134,8 +140,22 @@ def trial(binary, out, meta, rep, paths):
         row["mode"] += f" failed ({type(error).__name__})"
         (directory / "error.log").write_text(f"{error}\n")
     save(directory / "result.json", row)
-    print(directory.name, verdict(row), flush=True)
+    print(directory.name, verdict(row, limits), flush=True)
     return row
+
+
+def finish(out, binary, meta, rows, *, extra=()):
+    if (
+        sources(extra) != meta["source_sha256"]
+        or sha(binary) != meta["binary_sha256"]
+        or sha(out / "load") != meta["loader_sha256"]
+    ):
+        raise ValueError("source or executable changed")
+    report.peak_window(out / "input.rtp", meta["input"])
+    if sha(out / "input.sdp") != meta["sdp_sha256"]:
+        raise ValueError("SDP changed")
+    fields = dict.fromkeys((k for row in rows for k in row), 0)
+    report.save_csv(out / "runs.csv", [fields | row for row in rows])
 
 
 def main():
@@ -147,17 +167,7 @@ def main():
     out, binary = args.out.resolve(), args.binary.resolve()
     meta = prepare(out, binary, args.rounds)
     rows = [trial(binary, out, meta, rep, paths) for rep, paths in order(args.rounds)]
-    if (
-        sources() != meta["source_sha256"]
-        or sha(binary) != meta["binary_sha256"]
-        or sha(out / "load") != meta["loader_sha256"]
-    ):
-        raise ValueError("source or executable changed")
-    report.peak_window(out / "input.rtp", meta["input"])
-    if sha(out / "input.sdp") != meta["sdp_sha256"]:
-        raise ValueError("SDP changed")
-    fields = dict.fromkeys((k for row in rows for k in row), 0)
-    report.save_csv(out / "runs.csv", [fields | row for row in rows])
+    finish(out, binary, meta, rows)
     summarize(out)
 
 

@@ -50,6 +50,28 @@ class MeasurementTests(unittest.TestCase):
             self.assertEqual(verdict(row | bad), "invalid measurement")
         self.assertNotEqual(verdict({"mode": "load failed"}), "ok")
 
+    def test_transport_pairs_use_the_same_limits_and_exactly_one_path(self):
+        cases = ("rtsp", "rtsps")
+        self.assertEqual(list(order(5, cases))[:4], [(1, "rtsp"), (1, "rtsps"), (2, "rtsps"), (2, "rtsp")])
+        limits = LIMITS | {"process_limit": 256 << 20}
+        info = json.loads((ROOT / "docs/benchmarks/phase-2.json").read_text())["input"]
+        meta = dict(rounds=1, input=info, limits=limits, viewers=VIEWERS)
+        plain = sample(1) | {"case": "rtsp"}
+        secure = sample(1) | {"case": "rtsps", "peak_reserved": 140 << 20}
+        self.assertEqual(verdict(secure), "delivery or accounting")
+        self.assertEqual(verdict(secure, limits), "ok")
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            root = Path(tmp)
+            (root / "metadata.json").write_text(json.dumps(meta))
+            runs = root / "runs.csv"
+            report.save_csv(runs, [plain, secure])
+            summarize(root, transports=cases, limits=limits)
+            for bad in [plain, sample(100) | {"case": "rtsps"}, secure | {"Received": 1}]:
+                runs.unlink()
+                report.save_csv(runs, [plain, bad])
+                with self.assertRaises(ValueError):
+                    summarize(root, transports=cases, limits=limits)
+
     def test_every_generation_needs_its_own_viewers(self):
         info = dict(frames=720, gop=60, rtp_packets=5485)
         source = dict(event="source_end", idr=12, frames=720, rtp=5485,

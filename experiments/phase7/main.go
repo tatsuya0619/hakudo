@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +12,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -20,7 +23,7 @@ var epoch = time.Now()
 func now() int64 { return time.Since(epoch).Nanoseconds() }
 
 type publication struct {
-	sender   *net.TCPConn
+	sender   net.Conn
 	sent     [total]int64
 	arrivals [][]int64
 }
@@ -32,16 +35,48 @@ type result struct {
 	P99us, WorstPathP99us, MaxUs                            float64
 }
 
-func connect(addr, path string, sdp []byte) (*viewer, error) {
+func identities(dir string) (publisher, reader *tls.Config, err error) {
+	pem, err := os.ReadFile(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		return nil, nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, nil, errors.New("invalid test CA")
+	}
+	load := func(name string) (*tls.Config, error) {
+		cert, err := tls.LoadX509KeyPair(filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key"))
+		if err != nil {
+			return nil, err
+		}
+		return &tls.Config{
+			RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS13,
+			Certificates: []tls.Certificate{cert},
+		}, nil
+	}
+	publisher, err = load("publisher")
+	if err != nil {
+		return nil, nil, err
+	}
+	reader, err = load("viewer")
+	return publisher, reader, err
+}
+
+func connect(addr, path string, sdp []byte, config *tls.Config) (*viewer, error) {
 	deadline := time.Now().Add(4 * time.Second)
 	dial := net.Dialer{Deadline: deadline}
 	c, err := dial.Dial("tcp4", addr)
 	if err != nil {
 		return nil, err
 	}
-	v := &viewer{conn: c.(*net.TCPConn), reader: bufio.NewReaderSize(c, 16384)}
+	scheme := "rtsp://"
+	if config != nil {
+		c = tls.Client(c, config)
+		scheme = "rtsps://"
+	}
+	v := &viewer{conn: c, reader: bufio.NewReaderSize(c, 16384)}
 	if err = c.SetDeadline(deadline); err == nil {
-		err = v.start("rtsp://"+addr+path, sdp)
+		err = v.start(scheme+addr+path, sdp)
 	}
 	if err != nil {
 		c.Close()
@@ -186,6 +221,7 @@ func summarize(s *stream, paths []publication, end int64, r *result) error {
 func run() error {
 	port := flag.Int("port", 0, "Hakudo port on 127.0.0.1")
 	count := flag.Int("paths", 0, "1 or 100 concurrent publications")
+	tlsDir := flag.String("tls-dir", "", "temporary CA and client identities for RTSPS on /live")
 	flag.Parse()
 	if *port < 1 || *port > 65535 || (*count != 1 && *count != 100) {
 		return errors.New("expected a port and 1 or 100 paths")
@@ -203,6 +239,16 @@ func run() error {
 		return err
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	var publisherTLS, viewerTLS *tls.Config
+	if *tlsDir != "" {
+		if *count != 1 {
+			return errors.New("the TLS fixture only grants /live")
+		}
+		publisherTLS, viewerTLS, err = identities(*tlsDir)
+		if err != nil {
+			return err
+		}
+	}
 	paths := make([]publication, *count)
 	clients := make([]*viewer, 0, readers)
 	perPath := readers / len(paths)
@@ -211,14 +257,14 @@ func run() error {
 		if i == 0 {
 			name = "/live"
 		}
-		pub, err := connect(addr, name, sdp)
+		pub, err := connect(addr, name, sdp, publisherTLS)
 		if err != nil {
 			return err
 		}
 		defer pub.conn.Close()
 		paths[i].sender = pub.conn
 		for range perPath {
-			v, err := connect(addr, name, nil)
+			v, err := connect(addr, name, nil, viewerTLS)
 			if err != nil {
 				return err
 			}
