@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import recovery
-from playback import playback_progress
+from playback import encoder, playback_progress
 from sync_markers import analyze, summarize
 
 
@@ -65,6 +65,24 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual((result["video_frames"], result["audio_frames"]), (180, 282))
         self.assertEqual(result["audio_minus_video"]["pairs"], 5)
         self.assertEqual(result["audio_minus_video"]["median_ms"], 20)
+
+    def test_hevc_low_delay_does_not_request_b_frames_without_lookahead(self):
+        regular = encoder(12, 48000, codec="h265")
+        low = encoder(12, 48000, codec="h265", low_delay=True)
+        self.assertIn("bframes=3", regular[regular.index("-x265-params") + 1])
+        self.assertNotIn("zerolatency", regular)
+        self.assertIn("bframes=0", low[low.index("-x265-params") + 1])
+        self.assertIn("zerolatency", low)
+
+    def test_viewer_must_decode_the_selected_video_codec(self):
+        directory = self.fixture()
+        with self.assertRaisesRegex(ValueError, "unexpected ffplay streams"):
+            analyze(directory, 8, 48000, False, codec="h265")
+        (directory / "ffplay.log").write_text("Video: hevc (Main)\nAudio: aac (LC), 48000 Hz, stereo\n")
+        result = analyze(directory, 8, 48000, False, codec="h265")
+        self.assertEqual(result["audio_minus_video"]["pairs"], 5)
+        with self.assertRaisesRegex(ValueError, "unexpected ffplay streams"):
+            analyze(directory, 8, 48000, False)
 
     def test_ffmpeg_zero_timestamp_only_applies_to_the_joining_idr(self):
         directory = self.fixture()

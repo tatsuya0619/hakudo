@@ -1,0 +1,125 @@
+[
+  {
+    "upstream": "hakudo",
+    "low_delay": false,
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "rtcp_ms": 1000,
+    "expected_join_s": 4,
+    "seconds": 8,
+    "sender": {
+      "video_frames": 240,
+      "audio_frames": 373,
+      "offsets_us": [26, 36, 15, 46, 14, 56, 44],
+      "max_abs_ms": 0.056
+    },
+    "arrival": {
+      "video_frames": 240,
+      "audio_frames": 373,
+      "offsets_us": [265, 265, 265, 265, 275, 275, 264],
+      "max_abs_ms": 0.275
+    }
+  },
+  {
+    "upstream": "hakudo",
+    "low_delay": false,
+    "absolute_timestamps": false,
+    "viewer": "ffplay",
+    "rtcp_ms": 10000,
+    "expected_join_s": 4,
+    "seconds": 8,
+    "sender": {
+      "video_frames": 240,
+      "audio_frames": 373,
+      "offsets_us": [21, 21, 21, 21, 21, 21, 21],
+      "max_abs_ms": 0.021
+    },
+    "arrival": {
+      "video_frames": 240,
+      "audio_frames": 373,
+      "offsets_us": [9273, 9273, 9273, 9273, 9273, 9273, 9273],
+      "max_abs_ms": 9.273
+    }
+  },
+  {
+    "upstream": "mediamtx",
+    "low_delay": true,
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "rtcp_ms": 1000,
+    "expected_join_s": 12,
+    "seconds": 8,
+    "sender": {
+      "video_frames": 240,
+      "audio_frames": 375,
+      "offsets_us": [24418, 24407, 24407, 24396, 24417, 24396, 24406],
+      "max_abs_ms": 24.418
+    },
+    "arrival": {
+      "video_frames": 240,
+      "audio_frames": 375,
+      "offsets_us": [-8005, -8005, -8005, -8016, -7996, -8007, -8019],
+      "max_abs_ms": 8.019
+    },
+    "direct": {
+      "video_frames": 240,
+      "audio_frames": 417,
+      "offsets_us": [24404, 24404, 24404, 24404, 24404, 24404, 24404],
+      "max_abs_ms": 24.404
+    }
+  },
+  {
+    "upstream": "mediamtx",
+    "low_delay": false,
+    "absolute_timestamps": true,
+    "viewer": "ffmpeg",
+    "rtcp_ms": 1000,
+    "expected_join_s": 12,
+    "seconds": 8,
+    "sender": {
+      "video_frames": 240,
+      "audio_frames": 377,
+      "offsets_us": [2, 23, 23, 33, 22, 1, 11],
+      "max_abs_ms": 0.033
+    },
+    "arrival": {
+      "video_frames": 240,
+      "audio_frames": 377,
+      "offsets_us": [14868, 14856, 14856, 14877, 14866, 14855, 14876],
+      "max_abs_ms": 14.877
+    },
+    "direct": {
+      "video_frames": 240,
+      "audio_frames": 410,
+      "offsets_us": [34, 34, 34, 34, 34, 34, 34],
+      "max_abs_ms": 0.034
+    }
+  },
+  {
+    "upstream": "mediamtx",
+    "low_delay": false,
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "rtcp_ms": 1000,
+    "expected_join_s": 12,
+    "seconds": 8,
+    "sender": {
+      "video_frames": 240,
+      "audio_frames": 377,
+      "error": "unexpected tone before the first complete flash",
+      "unverified_deltas_us": [448806, 448795, 448816, 448795, 448784, 448784, 448794]
+    },
+    "arrival": {
+      "video_frames": 240,
+      "audio_frames": 377,
+      "offsets_us": [14789, 14789, 14798, 14778, 14808, 14787, 14776],
+      "max_abs_ms": 14.808
+    },
+    "direct": {
+      "video_frames": 240,
+      "audio_frames": 410,
+      "error": "unexpected tone before the first complete flash",
+      "unverified_deltas_us": [414219, 414219, 414219, 414219, 414219, 414219, 414219]
+    }
+  }
+]

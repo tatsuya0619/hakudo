@@ -126,7 +126,8 @@ class RelayTests(unittest.TestCase):
         offer = SDP.replace(b"No Name", name)
         for body, reason in (
             (offer + b"m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/48000/2\r\n", "unsupported_audio"),
-            (offer.replace(b"H264", b"H265"), "unsupported_codec"),
+            (offer.replace(b"H264", b"VP9"), "unsupported_codec"),
+            (offer.replace(b"H264", b"H265"), "invalid_sdp"),
             (offer + b"m=video 0 RTP/AVP 97\r\n", "unsupported_tracks"),
             (offer.replace(b"AVP 96", b"AVP 95"), "unsupported_payload_type"),
             (offer.replace(b"fmtp:96", b"fmtp:97"), "invalid_sdp"),

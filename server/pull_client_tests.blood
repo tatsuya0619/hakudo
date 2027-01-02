@@ -42,6 +42,27 @@ test "pull controls honor the description base and stay on the configured origin
     assert !set_controls(mut c, remote, head, sdp)
 }
 
+test "only H265 PLAY requests ask the source to preserve leading pictures" {
+    let url = "rtsp://127.0.0.1:9554/feed"
+    let .Some(remote) = pull_endpoint(url) else { assert false; return }
+    let .Ok(offer) = parse_sdp(x265_sdp()) else { assert false; return }
+    let .Ok(hevc) = parse_pull_sdp(offer.text) else { assert false; return }
+    let .Ok(avc) = parse_pull_sdp(viewer_sdp_fixture()) else { assert false; return }
+    let head = PullResponse { status: 200, cseq: 1, base: "$url/" }
+    let client = PullClient { step: .Video }
+    let session = Session { until: 1, id: "abc" }
+    assert set_controls(mut client, remote, head, hevc)
+    assert !pull_request(client, url, session, 2).contains("Hakudo-RASL")
+    client.step = .Play
+    let play = pull_request(client, url, session, 3)
+    let req = parse_request(play)
+    assert req.status == 200 && req.forward_leading
+    assert !parse_request(play.replace("forward", "unknown")).forward_leading
+    assert parse_request(play.replace("forward", "forward\r\nhakudo-rasl: forward")).status == 400
+    assert set_controls(mut client, remote, head, avc)
+    assert !pull_request(client, url, session, 4).contains("Hakudo-RASL")
+}
+
 test "a remapped upstream video pair keeps the next SETUP disjoint" {
     let client = PullClient { step: .Audio, audio: "rtsp://127.0.0.1/live/trackID=1" }
     for first in [1u8, 2, 3] {

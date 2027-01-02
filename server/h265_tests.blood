@@ -1,0 +1,315 @@
+namespace hakudo
+
+priv fn x265_sdp() -> str {
+    let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+    text.push("a=tool:libavformat 63.1.102\r\nm=video 0 RTP/AVP 96\r\na=framerate:30\r\na=rtpmap:96 H265/90000\r\n")
+    text.push("a=fmtp:96 sprop-vps=QAEMAf//AWAAAAMAkAAAAwAAAwA/lZQJ; ")
+    text.push("sprop-sps=QgEBAWAAAAMAkAAAAwAAAwA/oAUCAXHy5ZWVKTC8BaAgAAADACAAAAMDwQ==; sprop-pps=RAHAc8CJ\r\n")
+    text.push("a=control:streamid=0\r\n")
+    text
+}
+
+test "x265 push and pull preserve one dynamic payload and normalize SRST with AAC" {
+    let source = x265_sdp().replace("96", "127")
+    source.push(publisher_audio_fixture())
+    let .Ok(offer) = parse_sdp(source) else { assert false; return }
+    assert offer.text.contains("a=control:trackID=0\r\na=rtpmap:127 H265/90000\r\na=fmtp:127 sprop-vps=")
+    assert offer.text.ends_with(viewer_audio_fixture())
+    let explicit = source.replace("H265", "h265").replace("sprop-vps", "tx-mode=SRST; sprop-max-don-diff=0; Sprop-VPS")
+    let .Ok(normalized) = parse_sdp(explicit) else { assert false; return }
+    assert normalized.text == offer.text
+    let .Ok(pull) = parse_pull_sdp(offer.text) else { assert false; return }
+    assert pull.description.text == offer.text && pull.description.payload_type == 127
+    assert pull.video == "trackID=0" && pull.audio == "trackID=1"
+}
+
+test "H265 requires one set of each type with valid headers, lengths and references" {
+    let source = x265_sdp()
+    for extra in ["sprop-max-don-diff=1", "tx-mode=MRST", "sprop-pps=RAHAc8CJ", "packetization-mode=1",
+        "tx-mode=SRST; tx-mode=SRST", "sprop-max-don-diff=0; sprop-max-don-diff=0"] {
+        assert parse_sdp(source.replace("sprop-vps", "$extra; sprop-vps")).is_err()
+    }
+    for bad in ["", "RAHAc8CJ,RAHAc8CJ", "RAHAc8A=", "RAGgc8CJ", "RAnAc8CJ", "xAHAc8CJ", "RAHAc8C!", "QAEMAf//AWAAAAMAkAAAAwAAAwA/lZQJ"] {
+        assert parse_sdp(source.replace("RAHAc8CJ", bad)).is_err()
+    }
+    for bad in ["QAEcAf//AWAAAAMAkAAAAwAAAwA/lZQJ", "QAAMAf//AWAAAAMAkAAAAwAAAwA/lZQJ", "QAEMAf//", "QAEMA///AWAAAAMAkAAAAwAAAwA/wACVlAk="] {
+        assert parse_sdp(source.replace("QAEMAf//AWAAAAMAkAAAAwAAAwA/lZQJ", bad)).is_err()
+    }
+    assert parse_sdp(source.replace("QAEMAf//", "QAEAAf//")).is_err()
+    assert parse_sdp(source.replace("QAEMAf//", "QAIMAf//")).is_err()
+    assert parse_sdp(source.replace("QgEBAW", "QgIBAW")).is_err()
+    assert parse_sdp(source.replace("oAUCAXHy5ZWVKTC8BaAgAAADACAAAAMDwQ==", "oAUCAXE=")).is_err()
+    assert parse_sdp(source.replace("oAUCAX", "UAUCAX")).is_err()
+    assert parse_sdp(source.replace("H265", "H264")).is_err()
+    assert parse_sdp(source.replace("90000", "8000")).is_err()
+    assert parse_sdp(source.replace("sprop-sps", "sprop-vps")).is_err()
+}
+
+priv fn temporal_sdp(nested: bool = true) -> str {
+    let source = x265_sdp().replace("QAEMAf//AWAAAAMAkAAAAwAAAwA/lZQJ", "QAEMA///AWAAAAMAkAAAAwAAAwA/wAABYAAAAwCQAAADAAADAD+VlAk=")
+    source = source.replace("QgEBAWAAAAMAkAAAAwAAAwA/oAUCAXHy5ZWVKTC8BaAgAAADACAAAAMDwQ==",
+        "QgEDAWAAAAMAkAAAAwAAAwA/wAABYAAAAwCQAAADAAADAD+gBQIBcfLllZUpMLwFoCAAAAMAIAAAAwPB")
+    if nested { return source }
+    source.replace("QAEMA///", "QAEMAv//").replace("QgED", "QgEC")
+}
+
+test "H265 reads the SPS ID beyond emulation prevention and temporal sublayer profiles" {
+    let source = temporal_sdp()
+    assert parse_sdp(source).is_ok()
+    assert parse_sdp(source.replace("QgED", "QgEC")).is_err()
+    assert parse_sdp(source.replace("RAHAc8CJ", "RAGgc8CJ")).is_err()
+}
+
+priv fn hevc_event(mut state: RtpState, seq: u16, ts: u32, marker: bool, payload: [u8]) -> RtpEvent {
+    let .Ok(video) = parse_sdp(x265_sdp()) else { assert false; return RtpEvent { kind: .Fatal } }
+    let packet = sample_rtp(seq, ts, marker, payload)
+    rtp_packet(mut state, packet, video.payload_type, video.config, 0)
+}
+
+test "H265 waits for a complete slice after AP, FU and suffix SEI across sequence wrap" {
+    let state = rtp_state()
+    let ap = [96u8, 1, 0, 3, 70, 1, 16, 0, 3, 78, 3, 1]
+    assert hevc_event(mut state, 65534, 90, false, ap).start
+    assert hevc_event(mut state, 65535, 90, false, [98u8, 1, 149, 160]).kind is .Include
+    let tail = hevc_event(mut state, 0, 90, false, [98u8, 1, 85, 33])
+    assert tail.kind is .Include && !tail.end && !random_access(tail.picture)
+    assert hevc_event(mut state, 1, 90, false, [42u8, 1, 32]).kind is .Include
+    let end = hevc_event(mut state, 2, 90, true, [80u8, 1, 1])
+    assert end.kind is .Include && end.end && end.picture is .Cra
+    let .Ok(video) = parse_sdp(temporal_sdp(false)) else { assert false; return }
+    for n in 0u16..10 {
+        let tid = if n >= 2 && n <= 5 { 2u8 } else { 1u8 }
+        let packet = sample_rtp(n + 3, 30 + n.to_u32(), true, [n.to_u8() * 2, tid, 192])
+        let event = rtp_packet(mut state, packet, 96, video.config, 0)
+        assert event.end && event.kind is .Include && !random_access(event.picture)
+        assert (event.picture is .DependentLeading) == (n >= 8)
+    }
+    assert hevc_event(mut state, 13, 50, true, [38u8, 1, 160]).picture is .Idr
+    let idr = [96u8, 1, 0, 3, 40, 1, 160, 0, 3, 40, 1, 32]
+    assert hevc_event(mut state, 14, 60, true, idr).picture is .Idr
+}
+
+test "H265 rejects invalid headers, PACI, BLA, malformed or nested AP and incomplete pictures" {
+    let state = rtp_state()
+    assert hevc_event(mut state, 0, 0, true, [42u8]).kind is .Damaged
+    assert hevc_event(mut state, 1, 1, true, [42u8, 1]).kind is .Damaged
+    assert hevc_event(mut state, 2, 2, true, [78u8, 1, 128]).kind is .Damaged
+    assert hevc_event(mut state, 3, 3, true, [42u8, 1, 32]).kind is .Damaged
+    for n in [20u8, 32, 34, 36, 44, 100, 126] {
+        assert hevc_event(mut state, n.to_u16(), n.to_u32(), true, [n, 1, 160]).kind is .Fatal
+    }
+    for header in [[170u8, 1, 160], [43u8, 1, 160], [42u8, 9, 160], [42u8, 0, 160]] {
+        let fresh = rtp_state()
+        assert hevc_event(mut fresh, 0, 0, true, header).kind is .Damaged
+    }
+    assert hevc_event(mut state, 127, 127, true, [96u8, 1, 0, 3, 42, 1, 160]).kind is .Damaged
+    assert hevc_event(mut state, 128, 128, true, [96u8, 1, 0, 4, 42, 1, 160]).kind is .Fatal
+    for n in [96u8, 98, 100] {
+        let fresh = rtp_state()
+        assert hevc_event(mut fresh, 0, 0, true, [96u8, 1, 0, 3, 42, 1, 160, 0, 3, n, 1, 1]).kind is .Fatal
+    }
+    let wrong_tid = [96u8, 3, 0, 3, 78, 3, 16, 0, 3, 42, 1, 160]
+    assert hevc_event(mut state, 129, 129, true, wrong_tid).kind is .Damaged
+}
+
+test "H265 validates temporal IDs on single, aggregated and fragmented pictures" {
+    let .Ok(video) = parse_sdp(temporal_sdp()) else { assert false; return }
+    let state = rtp_state()
+    for kind in [2u8, 3, 4, 5, 19, 20, 21] {
+        let tid = if kind >= 19 { 2u8 } else { 1u8 }
+        let packet = sample_rtp(kind.to_u16(), kind.to_u32(), true, [kind << 1, tid, 192])
+        assert rtp_packet(mut state, packet, 96, video.config, 0).kind is .Damaged
+    }
+    assert hevc_event(mut state, 22, 22, true, [96u8, 1, 0, 3, 78, 1, 16, 0, 3, 42, 2, 160]).kind is .Damaged
+    assert hevc_event(mut state, 23, 23, false, [98u8, 2, 148, 160]).kind is .Damaged
+    assert hevc_event(mut state, 24, 24, true, [18u8, 2, 160]).kind is .Damaged
+}
+
+test "H265 nested sublayers allow TSA and leading pictures above temporal layer zero" {
+    let .Ok(video) = parse_sdp(temporal_sdp()) else { assert false; return }
+    let .Ok(flat) = parse_sdp(temporal_sdp(false)) else { assert false; return }
+    let nested = rtp_state()
+    let other = rtp_state()
+    for kind in 0u8..10 {
+        let packet = sample_rtp(kind.to_u16(), kind.to_u32(), true, [kind << 1, 2, 192])
+        let event = rtp_packet(mut nested, packet, 96, video.config, 0)
+        if kind == 2 || kind == 3 || kind >= 6 { assert event.kind is .Include }
+        else { assert event.kind is .Damaged }
+        assert rtp_packet(mut other, packet, 96, flat.config, 0).kind is .Include
+    }
+}
+
+test "H265 damaged fragments or inconsistent slices never open the viewer gate" {
+    let state = rtp_state()
+    assert hevc_event(mut state, 0, 0, true, [98u8, 1, 149]).kind is .Damaged
+    assert hevc_event(mut state, 1, 1, true, [98u8, 1, 149, 160]).kind is .Damaged
+    assert hevc_event(mut state, 2, 2, true, [98u8, 1, 213, 160]).kind is .Damaged
+    assert hevc_event(mut state, 3, 3, true, [98u8, 1, 85, 160]).kind is .Damaged
+    for tail in [[98u8, 1, 84, 1], [98u8, 2, 85, 1], [98u8, 1, 149, 1], [42u8, 1, 32, 1]] {
+        let fresh = rtp_state()
+        assert hevc_event(mut fresh, 0, 0, false, [98u8, 1, 149, 160]).start
+        let bad = hevc_event(mut fresh, 1, 0, true, tail)
+        assert bad.kind is .Damaged && bad.discard_frame && !random_access(bad.picture)
+    }
+    for tail in [[42u8, 1, 160], [42u8, 2, 32], [38u8, 1, 32]] {
+        let fresh = rtp_state()
+        assert hevc_event(mut fresh, 0, 0, false, [42u8, 1, 160]).start
+        assert hevc_event(mut fresh, 1, 0, true, tail).kind is .Damaged
+    }
+    assert hevc_event(mut state, 4, 4, false, [98u8, 1, 149, 160]).start
+    assert hevc_event(mut state, 6, 4, true, [98u8, 1, 85, 1]).kind is .Damaged
+    assert hevc_event(mut state, 7, 5, true, [42u8, 1, 160]).picture is .Cra
+}
+
+test "H265 locks inline parameter sets even after loss or an invalid first slice" {
+    let state = rtp_state()
+    let pps = [68u8, 1, 192, 115, 192, 137]
+    assert hevc_event(mut state, 1, 1, false, pps).start
+    assert hevc_event(mut state, 2, 1, true, [42u8, 1, 160]).picture is .Cra
+    assert hevc_event(mut state, 3, 2, false, [98u8, 1, 162, 192]).start
+    assert hevc_event(mut state, 4, 2, false, [98u8, 1, 98, 115, 192, 137]).kind is .Include
+    assert hevc_event(mut state, 5, 2, true, [38u8, 1, 160]).picture is .Idr
+    let packed = [96u8, 1, 0, 6, 68, 1, 192, 115, 192, 137, 0, 3, 42, 1, 160]
+    assert hevc_event(mut state, 6, 3, true, packed).picture is .Cra
+    assert hevc_event(mut state, 7, 4, false, [98u8, 1, 162, 192]).start
+    assert hevc_event(mut state, 8, 4, false, [98u8, 1, 98, 115, 192, 138]).kind is .Fatal
+    assert hevc_event(mut state, 9, 5, false, [64u8, 1, 192]).kind is .Fatal
+    assert hevc_event(mut state, 10, 6, false, [66u8, 1, 192]).kind is .Fatal
+    let changed = [96u8, 1, 0, 3, 42, 1, 32, 0, 6, 68, 1, 192, 115, 192, 138]
+    assert hevc_event(mut state, 11, 7, true, changed).kind is .Fatal
+    assert hevc_event(mut state, 12, 8, false, [42u8, 1, 160]).start
+    assert hevc_event(mut state, 14, 8, false, pps).kind is .Damaged
+    assert hevc_event(mut state, 15, 8, false, changed).kind is .Fatal
+    assert hevc_event(mut state, 16, 8, false, [98u8, 1, 162, 192]).kind is .Fatal
+    assert hevc_event(mut state, 17, 8, false, [68u8, 1, 192, 115, 192, 138]).kind is .Fatal
+}
+
+test "H265 AP and header mutations cannot expose incomplete random access frames" {
+    let .Ok(video) = parse_sdp(x265_sdp()) else { assert false; return }
+    let packet = sample_rtp(1, 0, true, [96u8, 1, 0, 3, 70, 1, 16, 0, 3, 42, 1, 160])
+    for at in 12u64..packet.len() {
+        let original = packet.view_of()[at]
+        for value in 0u64..256u64 {
+            let byte = packet.slice_mut(at, at + 1)
+            byte[0] = value.to_u8()
+            for n in 12u64..=packet.len() {
+                let state = rtp_state()
+                let e = rtp_packet(mut state, packet.view_of()[..n], 96, video.config, 0)
+                if at > 13 && n < packet.len() { assert !random_access(e.picture) }
+                if random_access(e.picture) { assert e.end && e.start && e.kind is .Include }
+            }
+        }
+        let byte = packet.slice_mut(at, at + 1)
+        byte[0] = original
+    }
+    let intact = rtp_state()
+    assert rtp_packet(mut intact, packet, 96, video.config, 0).picture is .Cra
+}
+
+test "a retried CRA updates arrival, health and audio recovery once" {
+    let source = x265_sdp()
+    source.push(publisher_audio_fixture())
+    let .Ok(video) = parse_sdp(source) else { assert false; return }
+    let l = arrival_limits()
+    let b = Budget {}
+    let path = new_path(l, Publication { sdp: .Some(move video), audio_group: 5 })
+    path.source.clock = .Arrival
+    let s = Session { stage: .Waiting, until: 1000, wait_at: 2, video: .Some(Channels { rtp: 0, rtcp: 1 }),
+        audio: .Some(Channels { rtp: 2, rtcp: 3 }) }
+    let q = new_queue(l)
+    let first = sample_rtp(1, 90, false, [98u8, 1, 149, 160])
+    let end = sample_rtp(2, 90, true, [98u8, 1, 85, 11])
+    assert ingest(mut path, mut b, l, first, .Video, 10) is .Done
+    let limit = l.stream_bytes
+    l.stream_bytes = b.stream
+    assert ingest(mut path, mut b, l, end, .Video, 11) is .Pressure(_)
+    assert !pending_offer(s, path) && path.source.frames == 0
+    l.stream_bytes = limit
+    assert ingest(mut path, mut b, l, end, .Video, 12) is .Done
+    assert pending_offer(s, path) && path.frame.picture is .Cra
+    assert health_line(path.source, 100, 13).contains(" rtp=2 frames=1 idr=0 cra=1 missing=0 ")
+    assert path.source.input.mapping.is_none()
+    assert path.source.epoch is .Some(sample) && sample.received == 11
+    assert deliver(mut s, mut q, mut b, l, path.source.path, path.frame, 13) == ""
+    assert s.stage is .Playing && s.wait_at == 0 && s.audio_group == 5 && q.count == 2
+    clear_frame(mut path.frame, mut b)
+    let leading = sample_rtp(3, 30, true, [18u8, 1, 192])
+    assert ingest(mut path, mut b, l, leading, .Video, 14) is .Done
+    assert path.source.input.mapping.is_none()
+    clear_frame(mut path.frame, mut b)
+    let idr = sample_rtp(4, 150, true, [40u8, 1, 160])
+    assert ingest(mut path, mut b, l, idr, .Video, 15) is .Done
+    assert path.source.input.mapping is .Some(best) && best.received == 14 && best.timestamp == 30
+    assert health_line(path.source, 100, 15).contains(" rtp=4 frames=3 idr=1 cra=1 missing=0 ")
+    close_queue(move q, mut b, 15)
+    close_frames(move path, mut b)
+    assert b.total == 0 && b.refs == 0
+}
+
+test "viewers starting at CRA skip RASL, continuous viewers and downstream relays keep it" {
+    provide { std.sys.Net.Live } {
+        let l = arrival_limits()
+        for mode in ["join", "continuous", "loss", "skip", "relay"] {
+            let b = Budget {}
+            let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            let p = Peer {
+                fd: move fd, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
+                session: Session { stage: .Waiting, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) },
+            }
+            let path = new_path(l, Publication { frame: 1 })
+            let packet = test_packet(mut b, l)
+            path.frame.bytes = packet.wire
+            path.frame.packets.push(move packet)
+            path.frame.complete = true
+            path.frame.picture = .Idr
+            if mode != "join" {
+                assert deliver(mut p.session, mut p.q, mut b, l, path.source.path, path.frame, 1) == ""
+                advance(mut p.q, mut b, path.frame.bytes, 2)
+            }
+            if mode == "relay" { p.q.leading = .Relay }
+            if mode == "loss" || mode == "relay" { path.source.await_key = true }
+            if mode == "skip" { skip_frames(mut p.session, mut p.q, mut b, 3, 1) }
+            path.source.path.frame = 2
+            path.frame.picture = .Cra
+            gate_video(mut p, path.source, path.frame, 4)
+            path.source.await_key = false
+            assert deliver(mut p.session, mut p.q, mut b, l, path.source.path, path.frame, 4) == ""
+            advance(mut p.q, mut b, path.frame.bytes, 5)
+            assert p.session.stage is .Playing && p.session.wait_at == 0 && p.q.resume_at == 0
+            assert p.q.resumes == (if mode == "skip" { 1u64 } else { 0u64 })
+            let skip = mode == "join" || mode == "loss" || mode == "skip"
+            for n in 3u64..8 {
+                path.source.path.frame = n
+                path.frame.picture = if n == 4 { .Regular } else if n == 6 { .Cra } else { .DependentLeading }
+                gate_video(mut p, path.source, path.frame, 6)
+                let expected = !skip || (n != 3 && n != 5)
+                assert pending_offer(p.session, path) == expected
+                if expected {
+                    assert deliver(mut p.session, mut p.q, mut b, l, path.source.path, path.frame, 6) == ""
+                    advance(mut p.q, mut b, path.frame.bytes, 7)
+                }
+                assert p.session.frame == n && p.session.stage is .Playing
+            }
+            let Peer { fd, q, .. } = move p
+            std.sys.Net.close_quiet(move fd)
+            close_queue(move q, mut b, 8)
+            close_frames(move path, mut b)
+            assert b.total == 0 && b.refs == 0
+        }
+    }
+}
+
+test "interleaved H265 sources keep separate parameter sets and fragment state" {
+    let .Ok(first) = parse_sdp(x265_sdp()) else { assert false; return }
+    let .Ok(second) = parse_sdp(x265_sdp().replace("RAHAc8CJ", "RAHAc8CL")) else { assert false; return }
+    let a = rtp_state()
+    let b = rtp_state()
+    let head = sample_rtp(1, 0, false, [98u8, 1, 162, 192])
+    let tail = sample_rtp(2, 0, false, [98u8, 1, 98, 115, 192, 139])
+    let frame = sample_rtp(3, 0, true, [42u8, 1, 160])
+    assert rtp_packet(mut a, head, 96, first.config, 1).start
+    assert rtp_packet(mut b, head, 96, second.config, 1).start
+    assert rtp_packet(mut a, tail, 96, first.config, 2).kind is .Fatal
+    assert rtp_packet(mut b, tail, 96, second.config, 2).kind is .Include
+    assert rtp_packet(mut b, frame, 96, second.config, 3).picture is .Cra
+}

@@ -1,16 +1,9 @@
 namespace hakudo
 
-@derive(Copy)
-priv enum H264Picture { None, NonIdr, Idr }
-
-@derive(Copy)
-priv struct H264Frame {
-    picture: H264Picture = .None,
-    fu: Option<u8> = .None,
-    fu_bytes: u64 = 0,
+priv fn h264_picture(kind: u16) -> Picture {
+    if kind == 5 { .Idr } else { .Regular }
 }
 
-// SDP includes NAL headers in SPS and PPS. Compare FU-A fragments without reassembling them.
 priv fn h264_parameter(expected: [u8], header: u8, data: [u8], offset: u64, last: bool) -> RtpKind {
     let start = 1 + offset
     let end = start + data.len
@@ -19,7 +12,7 @@ priv fn h264_parameter(expected: [u8], header: u8, data: [u8], offset: u64, last
     .Include
 }
 
-priv fn h264_part(mut frame: H264Frame, header: u8, data: [u8], offset: u64,
+priv fn h264_part(mut frame: VideoFrame, header: u8, data: [u8], offset: u64,
     last: bool, sps: [u8], pps: [u8]) -> RtpKind {
     let kind = header & 31
     let reference = header & 96 != 0
@@ -32,34 +25,20 @@ priv fn h264_part(mut frame: H264Frame, header: u8, data: [u8], offset: u64,
     if offset == 0 && data.len == 0 && last { return .Damaged }
     if offset == 0 && data.len > 0 && (kind == 1 || kind == 5) {
         // In ue(v), a leading 1 means first_mb_in_slice = 0. Reject starts at later slices.
-        let first = data[0] & 128 != 0
-        if first != (frame.picture is .None) { return .Damaged }
-        if !first && (kind == 5) != (frame.picture is .Idr) { return .Damaged }
-        frame.picture = if kind == 5 { .Idr } else { .NonIdr }
+        return video_slice(mut frame, data[0] & 128 != 0, kind.to_u16())
     }
     .Include
 }
 
-priv fn h264_payload(mut frame: H264Frame, data: [u8], sps: [u8], pps: [u8]) -> RtpKind {
+priv fn h264_payload(mut frame: VideoFrame, data: [u8], sps: [u8], pps: [u8]) -> RtpKind {
     if data[0] & 128 != 0 { return .Damaged }
     let kind = data[0] & 31
     if kind == 28 {
         if data.len < 2 { return .Damaged }
-        let start = data[1] & 128 != 0
-        let last = data[1] & 64 != 0
         let header = (data[0] & 96) | (data[1] & 31)
-        if start {
-            if last || frame.fu is .Some(_) { return .Damaged }
-            frame.fu = .Some(header)
-            frame.fu_bytes = 0
-        } else {
-            let .Some(previous) = frame.fu else { return .Damaged }
-            if previous != header { return .Damaged }
-        }
-        let result = h264_part(mut frame, header, data[2..], frame.fu_bytes, last, sps, pps)
-        frame.fu_bytes += data.len - 2
-        if last { frame.fu = .None }
-        return result
+        let .Some(offset) = fragment_offset(mut frame, header.to_u16(), data[1], data.len - 2)
+            else { return .Damaged }
+        return h264_part(mut frame, header, data[2..], offset, data[1] & 64 != 0, sps, pps)
     }
     if frame.fu is .Some(_) { return .Damaged }
     if kind != 24 { return h264_part(mut frame, data[0], data[1..], 0, true, sps, pps) }
@@ -78,7 +57,7 @@ priv fn h264_payload(mut frame: H264Frame, data: [u8], sps: [u8], pps: [u8]) -> 
     .Include
 }
 
-priv fn parameter_change(data: [u8], sps: [u8], pps: [u8]) -> bool {
+priv fn h264_parameter_change(data: [u8], sps: [u8], pps: [u8]) -> bool {
     let kind = data[0] & 31
     if kind == 7 { return !data.eq(sps) }
     if kind == 8 { return !data.eq(pps) }

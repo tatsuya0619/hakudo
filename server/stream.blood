@@ -5,7 +5,7 @@ priv linear struct Frame {
     batch: std.bytes.Bytes,
     bytes: u64 = 0,
     complete: bool = false,
-    idr: bool = false,
+    picture: Picture = .Regular,
 }
 
 priv struct Source {
@@ -14,14 +14,15 @@ priv struct Source {
     audio: AudioInput = AudioInput {},
     epoch: Option<ClockSample> = .None,
     clock: PlaybackClock = .Sender,
-    await_idr: bool = false,
+    await_key: bool = false,
     classified: Option<RtpEvent> = .None,
     duplicate: u64 = 0,
     late: u64 = 0,
     damaged: u64 = 0,
     incomplete: u64 = 0,
     frames: u64 = 0,
-    keys: u64 = 0,
+    idrs: u64 = 0,
+    cras: u64 = 0,
     peak: u64 = 0,
     peak_cost: u64 = 0,
     progress_at: u64 = 0,
@@ -68,7 +69,7 @@ priv fn clear_frame(mut f: Frame, mut b: Budget) {
     f.bytes = 0
     f.batch.clear()
     f.complete = false
-    f.idr = false
+    f.picture = .Regular
 }
 
 priv fn close_frame(move f: Frame, mut b: Budget) {
@@ -79,13 +80,13 @@ priv fn close_frame(move f: Frame, mut b: Budget) {
 
 priv fn classify(mut src: Source, mut f: Frame, mut b: Budget, data: [u8], now: u64) -> RtpEvent {
     let .Some(sdp) = src.path.sdp else { return RtpEvent { kind: .Fatal } }
-    let event = rtp_packet(mut src.input, data, sdp.payload_type, sdp.sps.view_of(), sdp.pps.view_of(), now)
+    let event = rtp_packet(mut src.input, data, sdp.payload_type, sdp.config, now)
     if src.input.ssrc == .Some(src.path.ssrc) { return RtpEvent { kind: .Fatal } }
     src.path.last_input = now
     if event.discard_frame {
         if f.bytes != 0 { src.incomplete += 1 }
         clear_frame(mut f, mut b)
-        src.await_idr = true
+        src.await_key = true
     }
     if event.kind is .Duplicate { src.duplicate += 1 }
     if event.kind is .Late { src.late += 1 }
@@ -135,10 +136,11 @@ priv fn ingest(mut path: PathState, mut b: Budget, l: Limits, data: [u8], kind: 
         path.source.peak = std.num.max(path.source.peak, path.frame.bytes)
         if event.end {
             path.frame.complete = true
-            path.frame.idr = event.idr
+            path.frame.picture = event.picture
             path.source.frames += 1
             path.source.progress_at = now
-            if event.idr { path.source.keys += 1 }
+            if event.picture is .Idr { path.source.idrs += 1 }
+            if event.picture is .Cra { path.source.cras += 1 }
         }
     }
     if event.end && path.source.clock is .Arrival {
@@ -151,8 +153,11 @@ priv fn ingest(mut path: PathState, mut b: Budget, l: Limits, data: [u8], kind: 
 
 priv fn deliver(mut s: Session, mut q: Queue, mut b: Budget, l: Limits, path: Publication, f: Frame, now: u64) -> str {
     s.frame = path.frame
+    if random_access(f.picture) && !(q.leading is .Relay) {
+        q.leading = if s.stage is .Waiting && f.picture is .Cra { .Suppress } else { .Normal }
+    }
     if s.stage is .Waiting {
-        if !f.idr {
+        if !random_access(f.picture) {
             if s.recovering { q.skipped += 1 }
             return ""
         }

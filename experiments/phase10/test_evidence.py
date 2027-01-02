@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT / "experiments"))
 from phase10.playback import decoded
-from sync_markers import FPS, summarize_offsets
+from sync_markers import FPS, MAX_OFFSET_MS, summarize_offsets
 
 
 class PlaybackEvidence(unittest.TestCase):
@@ -65,6 +65,26 @@ class PlaybackEvidence(unittest.TestCase):
         self.assertEqual(len(offsets), duration - 1)
         self.assertTrue(all(type(value) is int for value in offsets))
         self.assertEqual(summarize_offsets(offsets)["max_abs_ms"], row["max_abs_ms"])
+
+    def test_hevc_marker_offsets(self):
+        cases = json.loads((ROOT / "docs/benchmarks/phase-10-h265.json").read_text())
+        self.assertEqual(len(cases), 5)
+        for case in cases:
+            external = case["upstream"] == "mediamtx"
+            replaced = external and not case["absolute_timestamps"] and not case["low_delay"]
+            modes = ("sender", "arrival", "direct") if external else ("sender", "arrival")
+            for mode in modes:
+                with self.subTest(source=case["upstream"], viewer=case["viewer"], mode=mode):
+                    row = case[mode]
+                    self.check_playback(row, case["seconds"])
+                    if replaced and mode != "arrival":
+                        self.assertEqual(row["error"], "unexpected tone before the first complete flash")
+                        deltas = row["unverified_deltas_us"]
+                        self.assertEqual(len(deltas), case["seconds"] - 1)
+                        self.assertTrue(all(abs(t) > MAX_OFFSET_MS * 1000 for t in deltas))
+                    else:
+                        self.assertNotIn("error", row)
+                        self.assertNotIn("unverified_deltas_us", row)
 
     def test_clock_comparison(self):
         records = json.loads((ROOT / "docs/benchmarks/phase-10-clocks.json").read_text())

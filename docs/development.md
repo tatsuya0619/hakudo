@@ -10,7 +10,7 @@ Test the [server](../server/) on a trusted machine that only you use. The defaul
 | --- | --- | --- |
 | Implementation and tests | Blood and its built-in test runner | Pinned to 0.0.30. [Set up and check the version](#install-blood-manually). |
 | Builds and functional tests | Apple Silicon Mac, Ubuntu 24.04 on x86_64 and arm64 | Use the [Nix development shell](#set-up-the-development-environment-with-nix). |
-| Publishing and playback | FFmpeg as publisher, FFplay or FFmpeg as viewer | We tested H.264 with and without AAC over RTSP and RTSPS using FFmpeg and FFplay 9.0.2. |
+| Publishing and playback | FFmpeg as publisher, FFplay or FFmpeg as viewer | Use FFmpeg and FFplay 9.0.2 with `libx264` and `libx265` to test H.264 and H.265 with optional AAC. Hakudo itself uses neither codec library. |
 | Performance comparison | MediaMTX | We [measured the baseline](benchmarks/phase-2.md) with v1.23.0. |
 | Load generation and measurements | Go 1.27.4 and Python 3.10 or later | Standard libraries only. Process measurements require macOS. |
 
@@ -75,12 +75,12 @@ When switching from an older version, run `./scripts/build && ./server/hakudo` f
 
 Follow the [test stream instructions](../README.md#watch-a-test-stream) to start the server, publish, and watch. If streaming fails, check the following.
 
-- Check for `libx264` support with `ffmpeg -hide_banner -encoders | grep ' libx264 '`. FFmpeg 9.0.2 can use its default B-frame and packet size settings. Keep `-an` for video only, or [include AAC audio](../README.md#publish-with-aac-audio). Use frequent keyframes. The sample's 2-second interval fits the default 3-second wait for an IDR.
+- Check both video encoders with `ffmpeg -hide_banner -encoders | grep -E ' libx26[45] '`. See the [H.265 example](../README.md#add-a-second-stream) for a second path. FFmpeg 9.0.2 can use its default B-frame and packet size settings. Keep `-an` for video only, or [include AAC audio](../README.md#publish-with-aac-audio). Use frequent keyframes. The sample's 2-second interval fits the default 3-second wait for an IDR or H.265 CRA.
 - Use `rtsp://127.0.0.1:8554/live` for both the publisher and the viewer. Use IPv4 loopback. To [publish another stream](../README.md#add-a-second-stream), change the path in both URLs. Names are case-sensitive. Viewing before the publisher starts returns `404`. Joining midstream can take about 2 seconds while waiting for the next IDR frame, plus FFplay startup and decoder setup.
 - For RTSP 415, check the [input diagnostics](relay.md#input-diagnostics) in the server log. If the relay reports `rtp_too_large`, check the sender's packet size and the relay's `--rtp-bytes` setting.
 - Run `./server/hakudo --help` to see limits and units. After Ctrl+C, `event=stopped` should report 0 for `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream`.
 
-By default, Hakudo disconnects a slow viewer if the send queue cannot stay within its limits. For plaintext RTSP on macOS, `./server/hakudo --resync 1` lets you try [dropping unsent video and waiting for the next IDR on the same connection](relay.md#experimental-recovery-for-slow-viewers). Depending on when reads resume, [video may fail to return even while the connection stays open](benchmarks/phase-4.md#delaying-read-resumption-by-05-seconds). Use this option for comparison experiments.
+By default, Hakudo disconnects a slow viewer if the send queue cannot stay within its limits. For plaintext RTSP on macOS, `./server/hakudo --resync 1` lets you try [dropping unsent video and waiting for the next keyframe on the same connection](relay.md#experimental-recovery-for-slow-viewers). Depending on when reads resume, [video may fail to return even while the connection stays open](benchmarks/phase-4.md#delaying-read-resumption-by-05-seconds). Use this option for comparison experiments.
 
 To [monitor frame progress](relay.md#monitor-frame-progress), add `--health-ms 1000` when starting the relay. Watch the `event=health` lines in its terminal. Stop sending video without closing the publisher connection to see the state change to `stalled`. Stopping FFmpeg with Ctrl+C closes the connection and ends the stream instead.
 
@@ -131,7 +131,7 @@ The [check script](../scripts/check) covers the following.
 - [Phase 7](../experiments/phase7/) checks for packet routing, delivery and the saved measurement series
 - [Phase 8](../experiments/phase8/) checks for mutual TLS, grant enforcement, stream health, timeouts and cleanup
 - [Phase 9](../experiments/phase9/) checks for track selection, AAC boundaries, packet loss, clock reports and synchronization, including [recomputing the recorded offsets](../experiments/phase9/test_sync_evidence.py)
-- [Phase 10](../experiments/phase10/) checks for outbound RTSP, session timing, path reservations, authorized viewing and reconnects
+- [Phase 10](../experiments/phase10/) checks for outbound RTSP, session timing, path reservations, authorized viewing, reconnects, H.265 packets and mixed-codec paths
 
 If FFmpeg is present, the script also checks decoding of a small IDR frame. Running `scripts/check` alone requires neither FFplay nor MediaMTX. Run endurance tests separately.
 
@@ -182,6 +182,8 @@ python3 -B experiments/phase9/playback.py "$work/audio-tls" --viewer "$viewer" \
   --tls --reverse --rate 44100 --mono --packet-size 300
 python3 -B experiments/phase9/recovery.py "$work/audio-recovery"
 python3 -B experiments/phase10/playback.py "$work/pull" --tls
+python3 -B experiments/phase10/open_gop.py "$work/open-gop"
+python3 -B experiments/phase10/playback.py "$work/hevc" --tls --codec h265
 ```
 
 The first command uses the original `-bf 0 -pkt_size 1200` input. The second omits just these two overrides. It checks that the reference includes packets larger than 1,452 B, no packets larger than 1,472 B and at least one backwards step in presentation time. Each profile has its own reference.
@@ -194,7 +196,11 @@ The [protected test](../experiments/phase8/playback.py) uses a separate client i
 
 The [pull test](benchmarks/phase-10-pull.md) starts two Hakudo processes. FFmpeg publishes H.264 and AAC to the first one. The second pulls over loopback RTSP and serves an authenticated FFmpeg viewer over RTSPS. The test checks decoded video, audio and timestamps. Omit `--tls` for a plaintext viewer or add `--seconds 75` to exercise session keepalives. Use a fresh output directory for each run.
 
-To compare [clock settings](rtsp-pull.md#check-audio-synchronization), add `--arrival-clock` to select the estimate on the pulled path. Use `--rtcp-ms 10000` for the server's usual report interval. The short test defaults to 1,000 ms. The [MediaMTX comparison](benchmarks/phase-10-pull.md#when-the-source-clock-changes) includes direct playback, FFplay and publisher timing options. The [evidence tests](../experiments/phase10/test_evidence.py) check the saved offsets and audio intervals without running MediaMTX.
+For a wider packet check outside CI, run `python3 -B experiments/phase10/hevc_packets.py "$work/hevc-packets"`. It compares RTP output across ten libx265 profiles, including 10-bit input. See the [test conditions](benchmarks/phase-10-h265.md#packet-forwarding).
+
+The [H.265 recovery test](../experiments/phase10/open_gop.py) generates an open GOP, removes a picture, and compares the complete sequence of decoded frame checksums for an existing viewer and a late joiner against the direct decode. The last command checks [H.265 with AAC](benchmarks/phase-10-h265.md) using a protected FFmpeg viewer. Add `--viewer ffplay` for playback on dummy devices.
+
+To compare [clock settings](rtsp-pull.md#check-audio-synchronization), add `--arrival-clock` to select the estimate on the pulled path. Use `--compare-clocks` to run two relays against the same source and compare both modes. Use `--rtcp-ms 10000` for the server's usual report interval. The short test defaults to 1,000 ms. The [MediaMTX comparison](benchmarks/phase-10-pull.md#when-the-source-clock-changes) includes direct playback, FFplay and publisher timing options. The [evidence tests](../experiments/phase10/test_evidence.py) check the saved offsets and audio intervals without running MediaMTX.
 
 The two Phase 9 playback commands publish a flash and a tone each second. One viewer joins after publication starts. Linux CI uses FFplay with dummy outputs. macOS CI uses FFmpeg to decode both tracks to a null sink. To run FFplay on a physical Mac, omit the `--viewer` option. The first run uses 48 kHz stereo. The protected run publishes 44.1 kHz mono first and uses 300-byte RTP packets to exercise fragmentation. Each run lasts 16 seconds and checks all 420 video frames after the join, AAC continuity, and 13 interior flash and tone pairs. The [recovery test](../experiments/phase9/recovery.py) omits one AAC and one video packet, then checks decoding before and after reconnecting. See the [measurement record](benchmarks/phase-9.md) for the thresholds and separate 30-minute runs.
 
@@ -208,7 +214,7 @@ Follow the [Phase 5 procedure](benchmarks/phase-5-method.md) to measure continuo
 python3 -B experiments/phase5/criteria.py
 ```
 
-To run just the [generated parser tests](../server/roundtrip_tests.blood) included in `./scripts/check`, use the command below. The Blood 0.0.30 VM tries 512 supported inputs each for RTSP, RTP, RTCP, and SDP.
+To run just the [generated parser tests](../server/roundtrip_tests.blood) included in `./scripts/check`, use the command below. The Blood 0.0.30 VM tries 512 inputs for each of five properties covering RTSP, H.264 and H.265 RTP, RTCP and SDP.
 
 ```sh
 (

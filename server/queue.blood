@@ -95,6 +95,7 @@ priv linear struct Queue {
     resumes: u64 = 0,
     control_room: u16 = 0,
     in_frame: bool = false,
+    leading: LeadingPolicy = .Normal,
     resume_at: u64 = 0,
     probe_at: u64 = 0,
 }

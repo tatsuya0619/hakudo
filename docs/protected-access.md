@@ -61,7 +61,7 @@ ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=30 \
   "rtsps://$server_ip:8554/live"
 ```
 
-The same grants apply to both tracks. To send [H.264 with AAC](../README.md#publish-with-aac-audio), replace the input and encoder options above with the AAC example. Keep the TLS options, the `rtsps://` URL and the granted path `/live`. For sound, remove `-an` from the viewer command.
+The same grants apply to both tracks and both [video codecs](relay.md#video-formats). To send [H.264 with AAC](../README.md#publish-with-aac-audio), replace the input and encoder options above with the AAC example. Keep the TLS options, the `rtsps://` URL and the granted path `/live`. For sound, remove `-an` from the viewer command.
 
 ## Watch and check access
 

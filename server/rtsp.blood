@@ -15,6 +15,7 @@ priv struct Request {
     session: str = "",
     content_length: u64 = 0,
     record: bool = false,
+    forward_leading: bool = false,
     rtp: u8 = 0,
     rtcp: u8 = 0,
 }
@@ -150,7 +151,13 @@ priv fn request_status(line: str, fields: Map<str, str>, mut req: Request, origi
             req.rtcp = pair.rtcp
             200
         },
-        "OPTIONS" | "DESCRIBE" | "RECORD" | "PLAY" | "GET_PARAMETER" | "TEARDOWN" => 200,
+        "PLAY" => {
+            if fields.get_view("hakudo-rasl") is .Some(value) {
+                req.forward_leading = value.eq_ignore_ascii_case("forward")
+            }
+            200
+        },
+        "OPTIONS" | "DESCRIBE" | "RECORD" | "GET_PARAMETER" | "TEARDOWN" => 200,
         _ => 501,
     }
 }
@@ -176,7 +183,7 @@ priv fn parse_request(header: [u8], origin: str = "") -> Request {
                 }
                 req.cseq = value.to_owned()
             },
-            "session" | "content-length" | "content-type" | "transport" => {
+            "session" | "content-length" | "content-type" | "transport" | "hakudo-rasl" => {
                 if fields.contains(name) { return req }
                 fields.insert(move name, value.to_owned())
             },

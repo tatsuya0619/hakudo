@@ -26,8 +26,9 @@ test "FFmpeg ANNOUNCE produces the Phase 2 viewer SDP and fixed NAL units" {
     assert source.len() == 314
     let .Ok(video) = parse_sdp(source) else { assert false; return }
     assert video.text == viewer_sdp_fixture()
-    assert video.sps.view_of().eq([103u8, 100, 0, 31, 172, 180, 2, 128, 45, 216, 8, 128, 0, 0, 3, 0, 128, 0, 0, 30, 7, 140, 25, 80])
-    assert video.pps.view_of().eq([104u8, 239, 60, 176])
+    let .H264 { sps, pps } = video.config else { assert false; return }
+    assert sps.view_of().eq([103u8, 100, 0, 31, 172, 180, 2, 128, 45, 216, 8, 128, 0, 0, 3, 0, 128, 0, 0, 30, 7, 140, 25, 80])
+    assert pps.view_of().eq([104u8, 239, 60, 176])
 }
 
 test "SDP accepts omitted profile and keeps only validated media attributes" {

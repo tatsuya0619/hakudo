@@ -43,7 +43,7 @@ priv fn log_close(mut stats: Stats, p: Peer, now: u64) needs { std.os.Libc } {
 priv fn log_source(mut stats: Stats, src: Source) needs { std.os.Libc } {
     let msg = "event=source_end gen=${src.path.owner} rtp=${src.input.received} missing=${src.input.lost}"
     msg.push(" duplicate=${src.duplicate} late=${src.late} damaged=${src.damaged} incomplete=${src.incomplete} frames=${src.frames}")
-    msg.push(" idr=${src.keys} peak_frame=${src.peak}")
+    msg.push(" idr=${src.idrs} cra=${src.cras} peak_frame=${src.peak}")
     if audio_offer(src.path).is_some() {
         msg.push(" audio_rtp=${src.audio.input.received} audio_missing=${src.audio.input.lost} audio_aus=${src.audio.units}")
         msg.push(" audio_damaged=${src.audio.damaged} audio_incomplete=${src.audio.incomplete}")

@@ -79,3 +79,8 @@ jobs:
 
       - name: Pull H.264 and AAC through a second relay and verify protected playback
         run: python3 -B experiments/phase10/playback.py "$RUNNER_TEMP/hakudo-pull" --tls
+
+      - name: Check H.265 recovery across two relays and protected playback with AAC
+        run: |
+          python3 -B experiments/phase10/open_gop.py "$RUNNER_TEMP/hakudo-open-gop"
+          python3 -B experiments/phase10/playback.py "$RUNNER_TEMP/hakudo-pull-hevc" --tls --codec h265

@@ -1,4 +1,4 @@
-"""Decode H.264 and AAC from a live RTSP pull through a second relay."""
+"""Decode H.264 or H.265 with AAC from a live RTSP pull through a second relay."""
 
 import argparse
 import hashlib
@@ -53,9 +53,9 @@ def wait_frames(source, progress, minimum):
     raise RuntimeError(f"publisher did not reach frame {minimum}, see publisher.log")
 
 
-def decoded(directory, seconds, viewer):
+def decoded(directory, seconds, viewer, codec="h264"):
     try:
-        result = analyze(directory, seconds + JOIN, RATE, mono=False, viewer=viewer)
+        result = analyze(directory, seconds + JOIN, RATE, mono=False, viewer=viewer, codec=codec)
     except (OSError, ValueError) as error:
         result = {"error": str(error)}
 
@@ -103,21 +103,22 @@ def trial(args, scratch):
         options.extend(flags(keys))
 
     # The empty name keeps the single-relay logs in the output directory.
-    relays = {"": (args.binary, args.arrival_clock)}
+    relays = {}
     if args.compare_with:
-        relays = {
-            "previous": (args.compare_with, False),
-            "sender": (args.binary, False),
-            "arrival": (args.binary, True),
-        }
+        relays["previous"] = (args.compare_with, False)
+    if args.compare_with or args.compare_clocks:
+        relays["sender"] = (args.binary, False)
+        relays["arrival"] = (args.binary, True)
+    else:
+        relays[""] = (args.binary, args.arrival_clock)
     warmup = 10 if args.mediamtx and not args.early_join else JOIN
     low_delay = args.mediamtx is not None and not args.publisher_defaults
     duration = warmup + JOIN + args.seconds
     progress = directory / "progress.log"
     with upstream(args) as url, progress.open("wb") as output:
         publish = [
-            *encoder(duration, RATE, realtime=True),
-            *(["-tune", "zerolatency", "-muxdelay", "0"] if low_delay else []),
+            *encoder(duration, RATE, realtime=True, codec=args.codec, low_delay=low_delay),
+            *(["-muxdelay", "0"] if low_delay else []),
             "-f", "rtsp", "-rtsp_transport", "tcp", url,
         ]
         with client(directory, publish, output, log_name="publisher.log") as source, ExitStack() as stack:
@@ -147,6 +148,7 @@ def trial(args, scratch):
         check_relay(directory / name)
     result = {
         "upstream": "mediamtx" if args.mediamtx else "hakudo",
+        "codec": args.codec,
         "low_delay": low_delay,
         "absolute_timestamps": args.absolute_timestamps,
         "rtcp_ms": args.rtcp_ms,
@@ -156,7 +158,7 @@ def trial(args, scratch):
         "expected_join_s": warmup + JOIN,
     }
     for name in commands:
-        row = decoded(directory / name, args.seconds, args.viewer)
+        row = decoded(directory / name, args.seconds, args.viewer, args.codec)
         if name:
             result[name] = row
         else:
@@ -169,6 +171,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--binary", type=Path, default=BINARY)
+    parser.add_argument("--codec", choices=("h264", "h265"), default="h264")
     parser.add_argument("--seconds", type=int, default=8, help="expected playback after joining, at least 8 seconds")
     parser.add_argument("--tls", action="store_true", help="require mutual TLS on the downstream relay")
     parser.add_argument("--mediamtx", type=Path, help="also decode directly from the Phase 2 macOS source")
@@ -177,6 +180,7 @@ def main():
     parser.add_argument("--absolute-timestamps", action="store_true", help="enable useAbsoluteTimestamp on MediaMTX")
     clocks = parser.add_mutually_exclusive_group()
     clocks.add_argument("--arrival-clock", action="store_true", help="estimate A/V timing on the pulled path")
+    clocks.add_argument("--compare-clocks", action="store_true", help="compare sender and arrival on one live source")
     clocks.add_argument("--compare-with", type=Path, help="decode with a previous binary and both current clocks")
     parser.add_argument("--rtcp-ms", type=int, default=1000, help="downstream SR interval, 10000 for the server default")
     parser.add_argument("--viewer", choices=("ffmpeg", "ffplay"), default="ffmpeg")
