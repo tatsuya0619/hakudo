@@ -131,6 +131,7 @@ The [check script](../scripts/check) covers the following.
 - [Phase 7](../experiments/phase7/) checks for packet routing, delivery and the saved measurement series
 - [Phase 8](../experiments/phase8/) checks for mutual TLS, grant enforcement, stream health, timeouts and cleanup
 - [Phase 9](../experiments/phase9/) checks for track selection, AAC boundaries, packet loss, clock reports and synchronization, including [recomputing the recorded offsets](../experiments/phase9/test_sync_evidence.py)
+- [Phase 10](../experiments/phase10/) checks for outbound RTSP, session timing, path reservations, authorized viewing and reconnects
 
 If FFmpeg is present, the script also checks decoding of a small IDR frame. Running `scripts/check` alone requires neither FFplay nor MediaMTX. Run endurance tests separately.
 
@@ -180,6 +181,7 @@ python3 -B experiments/phase9/playback.py "$work/audio" --viewer "$viewer"
 python3 -B experiments/phase9/playback.py "$work/audio-tls" --viewer "$viewer" \
   --tls --reverse --rate 44100 --mono --packet-size 300
 python3 -B experiments/phase9/recovery.py "$work/audio-recovery"
+python3 -B experiments/phase10/playback.py "$work/pull" --tls
 ```
 
 The first command uses the original `-bf 0 -pkt_size 1200` input. The second omits just these two overrides. It checks that the reference includes packets larger than 1,452 B, no packets larger than 1,472 B and at least one backwards step in presentation time. Each profile has its own reference.
@@ -189,6 +191,8 @@ In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 fram
 The [simultaneous test](../experiments/phase3/multistream.py) runs the two profiles on `/live` and `/floor/camera-2` with one FFplay viewer each. It requires all four connections to overlap and both sets of 180 decoded frames to match their respective references. Use the two `result.json` files from the same environment in the order shown above. Omit `--references` to generate both references directly.
 
 The [protected test](../experiments/phase8/playback.py) uses a separate client identity for each role and checks 180 ordered frames against the default FFmpeg reference. Omit `--reference` to generate its reference directly.
+
+The [pull test](benchmarks/phase-10-pull.md) starts two Hakudo processes. FFmpeg publishes H.264 and AAC to the first one. The second pulls over loopback RTSP and serves an authenticated FFmpeg viewer over RTSPS. The test checks decoded video, audio and timestamps. Omit `--tls` for a plaintext viewer or add `--seconds 75` to exercise session keepalives. Use a fresh output directory for each run.
 
 The two Phase 9 playback commands publish a flash and a tone each second. One viewer joins after publication starts. Linux CI uses FFplay with dummy outputs. macOS CI uses FFmpeg to decode both tracks to a null sink. To run FFplay on a physical Mac, omit the `--viewer` option. The first run uses 48 kHz stereo. The protected run publishes 44.1 kHz mono first and uses 300-byte RTP packets to exercise fragmentation. Each run lasts 16 seconds and checks all 420 video frames after the join, AAC continuity, and 13 interior flash and tone pairs. The [recovery test](../experiments/phase9/recovery.py) omits one AAC and one video packet, then checks decoding before and after reconnecting. See the [measurement record](benchmarks/phase-9.md) for the thresholds and separate 30-minute runs.
 

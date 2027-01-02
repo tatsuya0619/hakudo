@@ -2,6 +2,8 @@
 
 Let an operator map an upstream RTSP URL to a local path. Viewers use the same URLs and permissions as for a pushed stream. This part of [Phase 10](../roadmap.md#next-steps) uses the H.264 and optional AAC-LC support from [Phase 9](09-audio.md).
 
+[Operator guide](../rtsp-pull.md) · [Protocol observations](../research/rtsp-pull.md) · [Design](../decisions/0019-rtsp-pull.md) · [Verification](../benchmarks/phase-10-pull.md)
+
 ## Must
 
 | Requirement | Verification |
