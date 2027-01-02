@@ -168,7 +168,7 @@ class PullTests(unittest.TestCase):
             self.assertEqual(video[8:16], audio[8:16])
             return int.from_bytes(audio[16:20], "big") - int.from_bytes(video[16:20], "big") * 48000 / 90000
 
-        self.start("--rtcp-ms", 200)
+        self.start("--rtcp-ms", 250)
         self.play_av()
         with closing(Client(self.port)) as viewer:
             viewer.call("DESCRIBE")
@@ -193,11 +193,20 @@ class PullTests(unittest.TestCase):
                 self.assertAlmostEqual(audio_offset(viewer), start, delta=1)
 
             self.camera.sendall(report(11, SSRC + 1, 130, start + 30 * 48000 + 434))
-            for _ in range(6):
+            for _ in range(11):
                 current = audio_offset(viewer)
                 self.assertLessEqual(abs(current - last), 96 + 2)  # 2 ms plus rounding at both ends
                 last = current
             self.assertAlmostEqual(last, start + 434, delta=1)
+
+            # The source advances both tracks together, by 81 ms and 79 ms respectively.
+            self.camera.sendall(
+                report(4, SSRC, 140, 40 * 90000 + 81 * 90)
+                + report(11, SSRC + 1, 140, start + 40 * 48000 + 434 + 79 * 48)
+            )
+            for _ in range(3):
+                last = audio_offset(viewer)
+            self.assertAlmostEqual(last, start + 434 - 2 * 48, delta=2)
 
     def test_setup_validates_session_and_remapped_pairs_before_play(self):
         self.start()
