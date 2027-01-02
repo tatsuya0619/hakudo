@@ -1,0 +1,42 @@
+{
+  "duration_s": 16,
+  "tls": false,
+  "audio_first": false,
+  "rate_hz": 48000,
+  "channels": 2,
+  "packet_size": null,
+  "no_mux_delay": false,
+  "rtcp_ms": 1000,
+  "master_clock": "audio",
+  "publisher_runtime_s": 15.521,
+  "player_start_s": 0.298,
+  "player_drain_s": 2.11,
+  "published_audio_aus": 738,
+  "viewer_video_rtp": 434,
+  "viewer_audio_rtp": 28,
+  "viewer_rtcp": 30,
+  "viewer_peak_queue_packets": 3,
+  "viewer_peak_queue_ns": 147500,
+  "video_frames": 420,
+  "audio_frames": 657,
+  "clock_samples": 425,
+  "clock_p95_abs_ms": 41,
+  "clock_max_abs_ms": 318,
+  "audio_minus_video": {
+    "pairs": 13,
+    "median_ms": 0.031,
+    "max_abs_ms": 0.054,
+    "drift_window_pairs": 6,
+    "drift_ms": 0.0245,
+    "first_window_median_ms": 0.0195,
+    "last_window_median_ms": 0.044,
+    "minutes": [
+      {
+        "source_minute": 0,
+        "pairs": 13,
+        "median_ms": 0.031,
+        "max_abs_ms": 0.054
+      }
+    ]
+  }
+}

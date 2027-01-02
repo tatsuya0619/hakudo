@@ -1,0 +1,11 @@
+round,muxdelay,viewer_audio_rtp,audio_frames,clock_samples,clock_p95_abs_ms,clock_max_abs_ms,max_marker_ms
+1,default,28,657,431,41,327,0.022
+1,zero,659,659,420,40,110,0.029
+2,zero,659,659,422,40,115,0.054
+2,default,28,657,430,42,376,0.023
+3,default,28,657,429,41,370,0.044
+3,zero,659,659,424,40,107,0.028
+4,zero,659,659,418,41,106,0.036
+4,default,28,657,428,41,330,0.048
+5,default,28,657,433,41,323,0.032
+5,zero,659,659,428,39,119,0.044
