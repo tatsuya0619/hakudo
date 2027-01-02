@@ -65,11 +65,14 @@ do
 done
 python3 -B -m unittest discover -s experiments/phase3 -v
 python3 -B -m unittest discover -s experiments/phase4 -v
-(
-    stage=$(mktemp -d)
-    trap 'rm -rf "$stage"' EXIT
-    cp experiments/phase2/go.mod experiments/phase2/rtsp.go experiments/phase2/stream.go experiments/phase5/*.go "$stage/"
-    go -C "$stage" vet ./...
-    go -C "$stage" test -race -count=1 ./...
-)
-python3 -B -m unittest discover -s experiments/phase5 -v
+for phase in phase5 phase7
+do
+    (
+        stage=$(mktemp -d)
+        trap 'rm -rf "$stage"' EXIT
+        cp experiments/phase2/go.mod experiments/phase2/rtsp.go experiments/phase2/stream.go "experiments/$phase/"*.go "$stage/"
+        go -C "$stage" vet ./...
+        go -C "$stage" test -race -count=1 ./...
+    )
+    python3 -B -m unittest discover -s "experiments/$phase" -v
+done
