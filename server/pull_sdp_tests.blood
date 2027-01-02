@@ -1,0 +1,87 @@
+namespace hakudo
+
+test "pull accepts Hakudo DESCRIBE with and without AAC" {
+    let source = viewer_sdp_fixture()
+    let .Ok(only) = parse_pull_sdp(source) else { assert false; return }
+    assert only.aggregate == "" && only.video == "trackID=0" && only.audio == ""
+    assert only.description.text == source && only.description.audio.is_none()
+    source.push(viewer_audio_fixture())
+    let .Ok(both) = parse_pull_sdp(source) else { assert false; return }
+    assert both.video == "trackID=0" && both.audio == "trackID=1"
+    assert both.description.text == source
+    assert parse_sdp(source).is_err()
+}
+
+test "pull accepts MediaMTX streamtype 5 and removes it from downstream SDP" {
+    let source = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
+    source.push("m=video 0 RTP/AVP 96\r\na=control:trackID=0\r\na=rtpmap:96 H264/90000\r\n")
+    source.push("a=fmtp:96 packetization-mode=1; profile-level-id=64001E; sprop-parameter-sets=Z2QAHqzZQKAv+XARAAADAAEAAAMAPA8WLZY=,aO+Pyw==\r\n")
+    let expected = source.clone()
+    expected.push(viewer_audio_fixture())
+    source.push("m=audio 0 RTP/AVP 97\r\na=control:trackID=1\r\na=rtpmap:97 mpeg4-generic/48000/2\r\n")
+    source.push("a=fmtp:97 config=1190; indexdeltalength=3; indexlength=3; mode=AAC-hbr; profile-level-id=1; sizelength=13; streamtype=5\r\n")
+    let .Ok(sdp) = parse_pull_sdp(source) else { assert false; return }
+    assert sdp.description.text == expected
+    let .Some(audio) = sdp.description.audio else { assert false; return }
+    assert audio.rate == 48000 && audio.channels == 2 && audio.payload_type == 97
+    let announce = source.replace("trackID=", "streamid=")
+    assert parse_sdp(announce) is .Err(.Audio)
+    assert parse_sdp(announce.replace("; streamtype=5", "")).is_ok()
+    assert parse_pull_sdp(source.replace("profile-level-id=1", "StreamType=5")) is .Err(.Audio)
+    for bad in ["streamtype=4", "other=5"] {
+        assert parse_pull_sdp(source.replace("streamtype=5", bad)) is .Err(.Audio)
+    }
+}
+
+test "pull keeps camera controls separate from the normalized viewer description" {
+    let source = "v=0\r\no=camera 1234567 12 IN IP4 192.168.1.5\r\ns=Camera\r\ni=private\r\nt=0 0\r\n"
+    source.push("a=tool:camera\r\na=type:broadcast\r\na=control:*\r\na=range:npt=0-\r\n")
+    source.push("m=audio 0 RTP/AVP 127\r\nc=IN IP4 192.168.1.5\r\na=control:streamid=0\r\n")
+    source.push("a=rtpmap:127 MPEG4-GENERIC/44100/1\r\na=fmtp:127 mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1208\r\n")
+    let uri = "rtsp://192.168.1.5/live/channel?track=2"
+    let .Ok(parts) = try publisher_sdp_fixture().split_once("m=video") else { assert false; return }
+    let section = parts.after.replace("b=AS:2000", "c=IN IP4 0.0.0.0\r\na=ssrc:123 cname:camera\r\na=sendonly")
+    source.push("m=video")
+    source.push(section.replace("streamid=0", uri))
+    let .Ok(sdp) = parse_pull_sdp(source) else { assert false; return }
+    assert sdp.aggregate == "*" && sdp.audio == "streamid=0" && sdp.video == uri
+    let .Some(audio) = sdp.description.audio else { assert false; return }
+    assert audio.track == 0 && audio.rate == 44100 && audio.channels == 1 && audio.payload_type == 127
+    let expected = viewer_sdp_fixture()
+    expected.push(viewer_audio_fixture().replace("97", "127").replace("48000/2", "44100/1").replace("1190", "1208"))
+    assert sdp.description.text == expected
+    for address in ["c=IN IP4 192.168.1.5\r\n", "c=IN IP4 0.0.0.0\r\n"] {
+        assert parse_pull_sdp(source.replace(address, "")).is_err()
+        assert parse_pull_sdp(source.replace(address, "$address$address")).is_err()
+    }
+}
+
+test "pull rejects missing or conflicting controls, unsupported media and malformed descriptions" {
+    let video = viewer_sdp_fixture()
+    let audio = viewer_audio_fixture()
+    let source = "$video$audio"
+    let .Ok(parts) = try video.split_once("m=video") else { assert false; return }
+    assert parse_pull_sdp("${parts.before}$audio") is .Err(.Audio)
+    let session = video.replace("m=video", "a=control:rtsp://10.0.0.1/live\r\nm=video")
+    let .Ok(sdp) = parse_pull_sdp(session.replace("trackID=0", "/live/track1")) else { assert false; return }
+    assert sdp.aggregate == "rtsp://10.0.0.1/live" && sdp.video == "/live/track1"
+    assert parse_pull_sdp(session.replace("m=video", "a=control:*\r\nm=video")).is_err()
+    for invalid in ["", "*", "trackID=1", "track ID", "track\tID", "a".repeat(2049)] {
+        assert parse_pull_sdp(source.replace("trackID=0", invalid)).is_err()
+    }
+    for extra in ["a=control:other", "a=rtpmap:97 MPEG4-GENERIC/48000/2", "a=fmtp:97 config=1190", "a=rtcp-mux",
+        "m=audio 0 RTP/AVP 98", "m=video 0 RTP/AVP 98", "m=application 0 RTP/AVP 98"] {
+        assert parse_pull_sdp("$source$extra\r\n").is_err()
+    }
+    for missing in ["a=control:trackID=0\r\n", "a=control:trackID=1\r\n", "t=0 0\r\n", "c=IN IP4 0.0.0.0\r\n"] {
+        assert parse_pull_sdp(source.replace(missing, "")).is_err()
+    }
+    for invalid in [
+        source.replace("H264", "H265"), source.replace("packetization-mode=1", "packetization-mode=0"),
+        source.replace("aO88sA==", "aA=="), source.replace("1190", "1208"), source.replace("97", "96"),
+        source.replace("96", "95"), source.replace("127.0.0.1", "bad"), source.replace("0.0.0.0", "1.2.3.256"),
+        source.replace("\r\n", "\n"), source.replace("No Name", "a".repeat(65536)),
+    ] {
+        assert parse_pull_sdp(invalid).is_err()
+    }
+}

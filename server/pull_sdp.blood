@@ -1,0 +1,82 @@
+namespace hakudo
+
+priv struct PullSdp {
+    description: StreamSdp,
+    aggregate: str,
+    video: str,
+    audio: str,
+}
+
+priv fn pull_sdp_ip(address: str) -> bool {
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(address) else { return false }
+    ip.text() == address
+}
+
+priv fn pull_control(mut target: str, value: str, session: bool) -> bool {
+    if !target.is_empty() || value.is_empty() || value.len() > 2048
+        || value.contains(" ") || value.contains("\t") || (!session && value == "*") { return false }
+    target = value.clone()
+    true
+}
+
+priv fn pull_info(line: str) -> bool {
+    line.starts_with("i=") || line.starts_with("b=AS:") || line.starts_with("b=TIAS:")
+        || line.starts_with("a=tool:") || line.starts_with("a=type:") || line.starts_with("a=range:")
+        || line.starts_with("a=framerate:") || line.starts_with("a=framesize:") || line.starts_with("a=ssrc:")
+        || line.starts_with("a=x-") || line == "a=sendonly"
+}
+
+priv fn parse_pull_sdp(body: [u8]) -> Result<PullSdp, SdpError> {
+    let at = 0u64
+    if body.len > 65536 || control_line(body, mut at) != .Some("v=0") { return .Err(.Invalid) }
+    let .Some(origin) = control_line(body, mut at) else { return .Err(.Invalid) }
+    let .Some(ip) = sdp_origin_address(origin) else { return .Err(.Invalid) }
+    if !pull_sdp_ip(ip) { return .Err(.Invalid) }
+    let .Some(name) = control_line(body, mut at) else { return .Err(.Invalid) }
+    if !name.starts_with("s=") || name.len() == 2 { return .Err(.Invalid) }
+
+    let aggregate = ""
+    let video = SdpMedia {}
+    let audio = SdpMedia {}
+    let timed = false
+    let session_address = false
+    let address = false
+    let is_audio = false
+    while at < body.len {
+        let .Some(line) = control_line(body, mut at) else { return .Err(.Invalid) }
+        let session = video.payload_type == 0 && audio.payload_type == 0
+        if line.starts_with("m=") {
+            if !timed || (!session && !address && !session_address) { return .Err(.Invalid) }
+            if session { session_address = address }
+            address = false
+            is_audio = match start_media(line, mut video, mut audio) {
+                .Ok(value) => value,
+                .Err(error) => { return .Err(error) },
+            }
+        } else if (try line.strip_prefix("c=IN IP4 ")) is .Ok(host) {
+            if address || !pull_sdp_ip(host) { return .Err(.Invalid) }
+            address = true
+        } else if session && !timed && line == "t=0 0" {
+            timed = true
+        } else if pull_info(line) {
+            continue
+        } else if (try line.strip_prefix("a=control:")) is .Ok(value) {
+            if session {
+                if !pull_control(mut aggregate, value, true) { return .Err(.Invalid) }
+            } else if is_audio {
+                if !pull_control(mut audio.control, value, false) { return .Err(.Audio) }
+            } else if !pull_control(mut video.control, value, false) { return .Err(.Invalid) }
+        } else if session {
+            return .Err(.Invalid)
+        } else if is_audio {
+            if !media_attribute(mut audio, line) { return .Err(.Audio) }
+        } else if !media_attribute(mut video, line) { return .Err(.Invalid) }
+    }
+    if !address && !session_address { return .Err(.Invalid) }
+    if !audio.control.is_empty() && video.control == audio.control { return .Err(.Tracks) }
+    let description = match stream_description(video, audio, true) {
+        .Ok(value) => move value,
+        .Err(error) => { return .Err(error) },
+    }
+    .Ok(PullSdp { description, aggregate, video: video.control.clone(), audio: audio.control.clone() })
+}
