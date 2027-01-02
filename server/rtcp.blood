@@ -38,7 +38,7 @@ priv fn rtcp_bye(reason: [u8]) -> bool {
     end <= reason.len && rtcp_fill(reason[end..])
 }
 
-// Allow one sender per connection. Accept FFmpeg's standalone SR and SR + BYE.
+// Allow one sender per track. Accept FFmpeg's standalone SR and SR + BYE.
 priv fn rtcp_packet(packet: [u8], publisher: bool, peer: Option<u32>, local: u32) -> Option<RtcpEvent> {
     if packet.len < 8 { return .None }
     let sender = std.bytes.load_u32_be(packet, 4)
@@ -93,7 +93,7 @@ priv fn rtcp_append_sdes(mut out: std.bytes.Bytes, ssrc: u32) {
     out.push_byte(0)
 }
 
-// timestamp is the 90 kHz RTP time at unix_ns. The counters track what this connection has sent.
+// timestamp uses this track’s clock at unix_ns. The counters track what this connection has sent.
 priv fn rtcp_sr(ssrc: u32, unix_ns: u64, timestamp: u32, packets: u64, octets: u64) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(48)
     out.push_bytes([0x80u8, 200, 0, 6])

@@ -19,7 +19,7 @@ test "a reservation blocks a second source and becomes visible only on RECORD" {
         assert transition(mut reader, mut path, 12, open, body, mut reason) == 455
         assert reason == "rtsp_error"
         assert transition(mut source, mut path, 11, setup, "", mut reason) == 200
-        assert source.id.len() == 32 && source.rtp == 6 && source.rtcp == 7
+        assert source.id.len() == 32 && source.video is .Some(Channels { rtp: 6, rtcp: 7, .. })
         assert transition(mut reader, mut path, 12, describe, "", mut reason) == 404
         let record = parse_request("RECORD /live RTSP/1.0\r\nCSeq: 3\r\nSession: ${source.id}\r\n\r\n")
         assert transition(mut source, mut path, 11, record, "", mut reason) == 200
@@ -121,7 +121,7 @@ priv fn expect_rejection(body: str, content_type: str, expected: str) {
         let req = announce_request(body, content_type)
         let status = transition(mut source, mut path, 11, req, body, mut reason)
         assert status == 415 && reason == expected
-        assert source.stage is .Idle && path.owner == 0 && path.video.is_none() && path.name.is_empty()
+        assert source.stage is .Idle && path.owner == 0 && path.sdp.is_none() && path.name.is_empty()
         let reply = response(req, status, source, path, Limits {})
         assert reply == "RTSP/1.0 415 Unsupported Media Type\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n"
         let next = Session { until: 1 }
@@ -140,6 +140,9 @@ test "unsupported ANNOUNCE inputs produce fixed private reasons and the same pub
     expect_rejection("${source}m=audio 0 RTP/AVP 97\r\n", mime, "unsupported_audio")
     expect_rejection("${source}m=video 0 RTP/AVP 97\r\n", mime, "unsupported_tracks")
     expect_rejection(source.replace("H264", "H265"), mime, "unsupported_codec")
+    let .Ok(head) = try source.split_once("a=fmtp:") else { assert false; return }
+    let vp8 = "${head.before}a=control:streamid=0\r\n".replace("H264", "VP8")
+    expect_rejection(vp8, mime, "unsupported_codec")
     for number in ["0", "95", "128", "352"] {
         expect_rejection(source.replace("96", number), mime, "unsupported_payload_type")
     }
@@ -166,8 +169,7 @@ test "an ANNOUNCE rejection drains the 415 unless its queue limit takes preceden
             handle_request(mut p, mut paths, mut b, l, req, body.len(), 1)
             assert p.status == 415 && paths.len() == 0 && p.session.stage is .Idle
             Vec.drain_with(move paths) { move path =>
-                let PathState { frame, .. } = move path
-                close_frame(move frame, mut b)
+                close_frames(move path, mut b)
                 assert false
             }
             if limit == 1 {

@@ -1,9 +1,26 @@
 namespace hakudo
 
+@derive(Copy)
+priv enum Block { Video, Audio, VideoReport, AudioReport }
+
+priv fn negotiated_block(s: Session, channel: u8) -> Option<Block> {
+    let recording = s.stage is .Recording
+    if !recording && !is_reader(s) { return .None }
+    if s.video is .Some(pair) {
+        if channel == pair.rtp && recording { return .Some(.Video) }
+        if channel == pair.rtcp { return .Some(.VideoReport) }
+    }
+    if s.audio is .Some(pair) {
+        if channel == pair.rtp && recording { return .Some(.Audio) }
+        if channel == pair.rtcp { return .Some(.AudioReport) }
+    }
+    .None
+}
+
 priv enum Message {
     Need,
     Request { head: Request, size: u64 },
-    Block { channel: u8, size: u64 },
+    Block { kind: Block, size: u64 },
     Reject { reason: str },
 }
 
@@ -42,20 +59,21 @@ priv fn more_space(mut rx: Input, mut b: Budget, l: Limits) -> bool {
     true
 }
 
-priv fn message(mut rx: Input, l: Limits, rtp: u8, rtcp: u8, allow_rtp: bool, allow_rtcp: bool) -> Message {
+priv fn message(mut rx: Input, l: Limits, session: Session) -> Message {
     let data = rx.bytes.view_of()
     if data.len == 0 { return .Need }
     if data[0] == '$' {
         if data.len < 4 { return .Need }
         let size = std.bytes.load_u16_be(data, 2).to_u64()
-        if allow_rtp && data[1] == rtp {
+        let .Some(kind) = negotiated_block(session, data[1]) else { return .Reject("channel") }
+        if kind is .Video | .Audio {
             if size > l.rtp_bytes { return .Reject("rtp_too_large") }
-        } else if allow_rtcp && data[1] == rtcp {
+        } else {
             if size > l.rtcp_bytes { return .Reject("rtcp_too_large") }
-        } else { return .Reject("channel") }
+        }
         if size == 0 { return .Reject("block_length") }
         if data.len < size + 4 { return .Need }
-        return .Block { channel: data[1], size: size + 4 }
+        return .Block { kind, size: size + 4 }
     }
     if rx.header == 0 {
         let end = std.num.min(data.len, l.header_bytes)
@@ -90,19 +108,20 @@ priv fn consumed(mut rx: Input, size: u64, now: u64) {
 test "one byte at a time, a dollar inside the SDP, then an interleaved packet" {
     let l = Limits {}
     let rx = new_input(l)
+    let session = Session { stage: .Recording, until: 0, video: .Some(Channels { rtp: 4, rtcp: 5 }) }
     let data: [u8] = "ANNOUNCE /live RTSP/1.0\r\nCSeq: 9\r\nContent-Type: application/sdp\r\nContent-Length: 4\r\n\r\n$$x\r\n"
     for n in 0u64..data.len {
-        assert message(mut rx, l, 4, 5, true, true) is .Need
+        assert message(mut rx, l, session) is .Need
         rx.bytes.push_byte(data[n])
     }
     rx.bytes.push_bytes([36u8, 4, 0, 1, 67])
     rx.bytes.push_str("OPTIONS * RTSP/1.0\r\nCSeq: 10\r\n\r\n")
-    let .Request { head, size } = message(mut rx, l, 4, 5, true, true) else { assert false; return }
+    let .Request { head, size } = message(mut rx, l, session) else { assert false; return }
     assert head.cseq == "9" && head.content_length == 4 && size == data.len
     consumed(mut rx, size, 3)
-    assert message(mut rx, l, 4, 5, true, true) is .Block { channel: 4, size: 5 }
+    assert message(mut rx, l, session) is .Block { kind: .Video, size: 5 }
     consumed(mut rx, 5, 4)
-    let .Request { head: next, size: last } = message(mut rx, l, 4, 5, true, true) else { assert false; return }
+    let .Request { head: next, size: last } = message(mut rx, l, session) else { assert false; return }
     assert next.cseq == "10"
     consumed(mut rx, last, 5)
     assert rx.bytes.is_empty() && rx.since == 0
@@ -110,31 +129,36 @@ test "one byte at a time, a dollar inside the SDP, then an interleaved packet" {
 
 test "interleaving limits apply at the fourth byte before a payload arrives" {
     let l = Limits {}
+    let recording = Session { stage: .Recording, until: 0, video: .Some(Channels { rtp: 0, rtcp: 1 }) }
+    let viewing = Session { stage: .Playing, until: 0, audio: .Some(Channels { rtp: 2, rtcp: 3 }) }
     for size in [1471u64, 1472, 1473, 4095, 4096, 4097] {
         let rx = new_input(l)
         rx.bytes.push_bytes([36u8, 0])
         rx.bytes.push_u16_be(size.to_u16())
-        assert (message(mut rx, l, 0, 1, true, true) is .Need) == (size <= 1472)
-        assert (message(mut rx, l, 2, 0, false, true) is .Need) == (size <= 4096)
-        assert message(mut rx, l, 2, 3, true, true) is .Reject(_)
-        assert message(mut rx, l, 0, 1, false, true) is .Reject(_)
+        assert (message(mut rx, l, recording) is .Need) == (size <= 1472)
+        assert message(mut rx, l, viewing) is .Reject(_)
+        rx.bytes.put_u16_be(0, 0x2402)
+        assert message(mut rx, l, viewing) is .Reject(_)
+        rx.bytes.put_u16_be(0, 0x2403)
+        assert (message(mut rx, l, viewing) is .Need) == (size <= 4096)
     }
 }
 
 test "a split RTCP block keeps both allocations in budget until the copy finishes" {
+    let session = Session { stage: .Playing, until: 0, video: .Some(Channels { rtp: 0, rtcp: 1 }) }
     let l = Limits { header_bytes: 1024, process_bytes: 2048 + 4100 - 1 }
     let rx = new_input(l)
     let b = Budget {}
     assert reserve(mut b, l, rx.bytes.cap(), false)
     rx.bytes.push_bytes([36u8, 1, 16, 0])
     for _i in 4u64..2048 { rx.bytes.push_byte(7) }
-    assert message(mut rx, l, 0, 1, false, true) is .Need
+    assert message(mut rx, l, session) is .Need
     assert !more_space(mut rx, mut b, l) && b.total == 2048
     l.process_bytes += 1
     assert more_space(mut rx, mut b, l)
     assert b.total == 4100 && b.peak == 6148
     assert more_space(mut rx, mut b, l)
     for _i in 2048u64..4100 { rx.bytes.push_byte(8) }
-    assert message(mut rx, l, 0, 1, false, true) is .Block { channel: 1, size: 4100 }
+    assert message(mut rx, l, session) is .Block { kind: .VideoReport, size: 4100 }
     assert rx.bytes.view_of()[2047] == 7 && rx.bytes.view_of()[2048] == 8
 }

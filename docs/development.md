@@ -10,7 +10,7 @@ Test the [server](../server/) on a trusted machine that only you use. The defaul
 | --- | --- | --- |
 | Implementation and tests | Blood and its built-in test runner | Pinned to 0.0.30. [Set up and check the version](#install-blood-manually). |
 | Builds and functional tests | Apple Silicon Mac, Ubuntu 24.04 on x86_64 and arm64 | Use the [Nix development shell](#set-up-the-development-environment-with-nix). |
-| Publishing and playback | FFmpeg as publisher, FFplay as viewer | We tested RTSP and RTSPS over TCP with H.264 and 9.0.2. |
+| Publishing and playback | FFmpeg as publisher, FFplay or FFmpeg as viewer | We tested H.264 with and without AAC over RTSP and RTSPS using FFmpeg and FFplay 9.0.2. |
 | Performance comparison | MediaMTX | We [measured the baseline](benchmarks/phase-2.md) with v1.23.0. |
 | Load generation and measurements | Go 1.27.4 and Python 3.10 or later | Standard libraries only. Process measurements require macOS. |
 
@@ -75,7 +75,7 @@ When switching from an older version, run `./scripts/build && ./server/hakudo` f
 
 Follow the [test stream instructions](../README.md#watch-a-test-stream) to start the server, publish, and watch. If streaming fails, check the following.
 
-- Check for `libx264` support with `ffmpeg -hide_banner -encoders | grep ' libx264 '`. FFmpeg 9.0.2 can use its default B-frame and packet size settings. Keep `-an` and use frequent keyframes. The sample's 2-second interval fits the default 3-second wait for an IDR.
+- Check for `libx264` support with `ffmpeg -hide_banner -encoders | grep ' libx264 '`. FFmpeg 9.0.2 can use its default B-frame and packet size settings. Keep `-an` for video only, or [include AAC audio](../README.md#publish-with-aac-audio). Use frequent keyframes. The sample's 2-second interval fits the default 3-second wait for an IDR.
 - Use `rtsp://127.0.0.1:8554/live` for both the publisher and the viewer. Use IPv4 loopback. To [publish another stream](../README.md#add-a-second-stream), change the path in both URLs. Names are case-sensitive. Viewing before the publisher starts returns `404`. Joining midstream can take about 2 seconds while waiting for the next IDR frame, plus FFplay startup and decoder setup.
 - For RTSP 415, check the [input diagnostics](relay.md#input-diagnostics) in the server log. If the relay reports `rtp_too_large`, check the sender's packet size and the relay's `--rtp-bytes` setting.
 - Run `./server/hakudo --help` to see limits and units. After Ctrl+C, `event=stopped` should report 0 for `active`, `refs`, `bodies`, `queued`, `bytes`, and `stream`.
@@ -112,7 +112,7 @@ For the [100-stream comparison](benchmarks/phase-7.md), we used the following se
 
 ## Required PR and CI checks
 
-[GitHub Actions](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. Three [runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) run in parallel on macOS 26 arm64 and Ubuntu 24.04 x86_64 and arm64. Each builds one release executable and uses it for both the local and protected [video checks](#verify-playback-without-a-display). CI uploads no binaries or test video.
+[GitHub Actions](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. Three [runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) run in parallel on macOS 26 arm64 and Ubuntu 24.04 x86_64 and arm64. Each builds one release executable and uses it for both the local and protected [playback checks](#verify-playback-without-a-display). CI uploads no binaries or test media.
 
 To use the same tools locally, run this command from the repository root.
 
@@ -130,12 +130,13 @@ The [check script](../scripts/check) covers the following.
 - [Phase 4 comparison conditions and saved results](../experiments/phase4/) and [Phase 5 recovery tests and records](../experiments/phase5/)
 - [Phase 7](../experiments/phase7/) checks for packet routing, delivery and the saved measurement series
 - [Phase 8](../experiments/phase8/) checks for mutual TLS, grant enforcement, stream health, timeouts and cleanup
+- [Phase 9](../experiments/phase9/) checks for track selection, AAC boundaries, packet loss, clock reports and synchronization, including [recomputing the recorded offsets](../experiments/phase9/test_sync_evidence.py)
 
 If FFmpeg is present, the script also checks decoding of a small IDR frame. Running `scripts/check` alone requires neither FFplay nor MediaMTX. Run endurance tests separately.
 
-On macOS, `otool` verifies standard library paths. On Linux, `readelf` verifies that the executable is static. Linux tests count open FDs via `/proc/<pid>/fd`. Only macOS runs the 2 process measurement tests and 4 comparative tests of `--resync 1`. Linux checks that the server rejects `--resync 1` at startup.
+On macOS, `otool` verifies standard library paths. On Linux, `readelf` verifies that the executable is static. Linux tests count open FDs via `/proc/<pid>/fd`. Only macOS runs the 2 process measurement tests and 5 tests of `--resync 1`, including an audio-only reader resuming on a complete AAC unit. Linux checks that the server rejects `--resync 1` at startup.
 
-The `test_more_than_1024_viewers` test connects 1 publisher and 1,025 viewers at once. It skips when the soft FD limit is below 1,090, leaving the load generator 64 extra descriptors. CI checks that FFmpeg starts and sets the soft FD limit to 2,048 so decoding and the 1,025-viewer test both run. If your soft limit is low and the hard limit allows it, run `(ulimit -Sn 2048 && ./scripts/check)` inside the development shell.
+The [audio tests](../experiments/phase9/test_audio.py) include 1,000 simultaneous subscriptions distributed across both tracks, audio alone and video alone. This test needs a soft FD limit of at least 1,065. The `test_more_than_1024_viewers` test connects 1 publisher and 1,025 viewers at once. It skips when the soft FD limit is below 1,090, leaving the load generator 64 extra descriptors. CI checks that FFmpeg starts and sets the soft FD limit to 2,048 so decoding and both large connection tests run. If your soft limit is low and the hard limit allows it, run `(ulimit -Sn 2048 && ./scripts/check)` inside the development shell.
 
 To check the server on its own, run the following.
 
@@ -150,6 +151,7 @@ To check the server on its own, run the following.
 )
 python3 -B -m unittest discover -s experiments/phase3 -v
 python3 -B -m unittest discover -s experiments/phase8 -v
+python3 -B -m unittest discover -s experiments/phase9 -v
 ```
 
 For changes to memory boundaries or ownership, you can also run `./scripts/build --blood test --engine native --release --timeout 35 --asan` from the root. Replace the final option with `--ubsan`, `--guard`, or `--guard=underflow` for separate checks.
@@ -162,7 +164,7 @@ The [build script](../scripts/build) verifies the CPU and executable format with
 
 ## Verify playback without a display
 
-The Mac and Linux checks use the same procedure. After building with `./scripts/check`, run this in the same development shell from the repository root. Choose an output directory that does not yet exist.
+After building with `./scripts/check`, run this in the same development shell from the repository root. Choose an output directory that does not yet exist. These commands use the [same clients as CI](benchmarks/phase-9.md#ci-viewers).
 
 ```sh
 work=$(mktemp -d)
@@ -172,17 +174,25 @@ python3 -B experiments/phase3/multistream.py "$work/multiple" --binary server/ha
   --references "$work/playback/result.json" "$work/defaults/result.json"
 python3 -B experiments/phase8/playback.py "$work/protected" --binary server/hakudo \
   --reference "$work/defaults/result.json"
+viewer=ffplay
+if [ "$(uname -s)" = Darwin ]; then viewer=ffmpeg; fi
+python3 -B experiments/phase9/playback.py "$work/audio" --viewer "$viewer"
+python3 -B experiments/phase9/playback.py "$work/audio-tls" --viewer "$viewer" \
+  --tls --reverse --rate 44100 --mono --packet-size 300
+python3 -B experiments/phase9/recovery.py "$work/audio-recovery"
 ```
 
 The first command uses the original `-bf 0 -pkt_size 1200` input. The second omits just these two overrides. It checks that the reference includes packets larger than 1,452 B, no packets larger than 1,472 B and at least one backwards step in presentation time. Each profile has its own reference.
 
-In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 frames of 720p H.264 video at 30 fps. Two FFplay viewers join midstream and decode 180 frames each. Both the direct reference and the live FFplay viewers use `-noframedrop` so that a scheduling delay cannot make the player skip late frames before the checksum filter. The test compares the full sequence of frame checksums against a direct decode without the relay. SDL uses a dummy video driver, so the test does not assess display quality or playback smoothness.
+In the [playback test](../experiments/phase3/playback.py), FFmpeg sends 240 frames of 720p H.264 video at 30 fps. Two FFplay viewers join midstream and decode 180 frames each. Both the direct reference and the live FFplay viewers use `-noframedrop` so that a scheduling delay cannot make the player skip late frames before the checksum filter. The test compares the full sequence of frame checksums against a direct decode without the relay. For the [direct reference](../experiments/phase2/interop.py), the probe sends the clip in a burst. Allow the clip duration plus eight seconds for FFplay to exit after the probe closes. A 180-frame reference at 30 fps has a 14-second deadline. SDL uses a dummy video driver, so the test does not assess display quality or playback smoothness.
 
 The [simultaneous test](../experiments/phase3/multistream.py) runs the two profiles on `/live` and `/floor/camera-2` with one FFplay viewer each. It requires all four connections to overlap and both sets of 180 decoded frames to match their respective references. Use the two `result.json` files from the same environment in the order shown above. Omit `--references` to generate both references directly.
 
 The [protected test](../experiments/phase8/playback.py) uses a separate client identity for each role and checks 180 ordered frames against the default FFmpeg reference. Omit `--reference` to generate its reference directly.
 
-On success, look for `result.json` in `$work/playback`, `$work/defaults`, `$work/multiple` and `$work/protected`. Each directory has its own `server.log`. For plaintext single-stream tests, inspect `ffmpeg.log`, `first/ffplay.log` and `second/ffplay.log`. The protected run writes `$work/protected/ffmpeg.log` and `$work/protected/ffplay.log`. The simultaneous test keeps FFmpeg and FFplay logs together under `live/` and `floor/camera-2/`.
+The two Phase 9 playback commands publish a flash and a tone each second. One viewer joins after publication starts. Linux CI uses FFplay with dummy outputs. macOS CI uses FFmpeg to decode both tracks to a null sink. To run FFplay on a physical Mac, omit the `--viewer` option. The first run uses 48 kHz stereo. The protected run publishes 44.1 kHz mono first and uses 300-byte RTP packets to exercise fragmentation. Each run lasts 16 seconds and checks all 420 video frames after the join, AAC continuity, and 13 interior flash and tone pairs. The [recovery test](../experiments/phase9/recovery.py) omits one AAC and one video packet, then checks decoding before and after reconnecting. See the [measurement record](benchmarks/phase-9.md) for the thresholds and separate 30-minute runs.
+
+On success, look for `result.json` in each output directory. Each directory has its own `server.log`. The Phase 9 playback runs also write `publisher.log`, `ffplay.log` or `ffmpeg.log` for the viewer, `video.log`, `audio.log` and `offsets-us.json`. For plaintext single-stream tests, inspect `ffmpeg.log`, `first/ffplay.log` and `second/ffplay.log`. The protected run writes `$work/protected/ffmpeg.log` and `$work/protected/ffplay.log`. The simultaneous test keeps FFmpeg and FFplay logs together under `live/` and `floor/camera-2/`.
 
 ## Check stability and recovery
 

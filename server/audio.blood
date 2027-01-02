@@ -1,0 +1,71 @@
+namespace hakudo
+
+priv const AUDIO_PACKETS: u64 = 64
+priv const AUDIO_BYTES: u64 = 16 * 1024
+
+priv struct AudioInput {
+    input: RtpState = RtpState {},
+    size: u64 = 0,
+    bytes: u64 = 0,
+    count: u64 = 0,
+    units: u64 = 0,
+    duplicate: u64 = 0,
+    late: u64 = 0,
+    damaged: u64 = 0,
+    incomplete: u64 = 0,
+    progress_at: u64 = 0,
+}
+
+priv fn new_audio_group(l: Limits) -> Frame {
+    let packets = Vec.with_capacity<Packet>(AUDIO_PACKETS)
+    assert packets.cap() == l.audio_slots
+    Frame { packets: move packets, batch: std.bytes.Bytes.new() }
+}
+
+// A group is either one packet containing complete AUs, or all fragments of a single AU.
+priv fn aac_fragment(mut audio: AudioInput, part: AacPayload, start: bool, marker: bool) -> bool {
+    if start {
+        audio.count = part.count
+        audio.size = part.size
+        audio.bytes = 0
+    } else if part.count != 1 || part.size != audio.size { return false }
+    audio.bytes += part.bytes
+    audio.bytes <= audio.size && marker == (audio.bytes == audio.size)
+}
+
+priv fn classify_audio(mut src: Source, mut f: Frame, mut b: Budget, packet: [u8], now: u64) -> RtpEvent {
+    let .Some(info) = audio_offer(src.path) else { return RtpEvent { kind: .Fatal } }
+    let .Some(data) = rtp_payload(packet) else { return RtpEvent { kind: .Fatal } }
+    let first = src.audio.input.expected == 0
+    let event = rtp_header(mut src.audio.input, packet, info.payload_type, data.len, now, info.rate)
+    if src.audio.input.ssrc == .Some(src.path.audio_ssrc) { return RtpEvent { kind: .Fatal } }
+    src.path.last_input = now
+    if event.kind is .Duplicate { src.audio.duplicate += 1 }
+    if event.kind is .Late { src.audio.late += 1 }
+    if !(event.kind is .Include) { return event }
+
+    let start = first || event.timestamp != src.audio.input.timestamp
+    if start {
+        if f.bytes != 0 {
+            src.audio.incomplete += 1
+            clear_frame(mut f, mut b)
+        }
+        src.audio.input.timestamp = event.timestamp
+        src.audio.input.boundary = .Open
+        src.path.audio_group += 1
+    } else if src.audio.input.boundary is .Damaged {
+        return RtpEvent { kind: .Damaged, ..event }
+    }
+
+    let marker = packet[1] & 128 != 0
+    if (start || event.gap == 0) && src.audio.input.boundary is .Open
+        && f.packets.len() < AUDIO_PACKETS && f.bytes + packet.len + 4 <= AUDIO_BYTES
+        && aac_payload(data) is .Some(part) && aac_fragment(mut src.audio, part, start, marker) {
+        if marker { src.audio.input.boundary = .Ended }
+        return RtpEvent { start, end: marker, ..event }
+    }
+    clear_frame(mut f, mut b)
+    src.audio.damaged += 1
+    src.audio.input.boundary = .Damaged
+    RtpEvent { kind: .Damaged, ..event }
+}

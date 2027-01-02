@@ -1,0 +1,65 @@
+{
+  "duration_s": 32,
+  "trials": [
+    {
+      "master_clock": "audio",
+      "elapsed_s": 33.03,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "video",
+      "elapsed_s": 32.208,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "video",
+      "elapsed_s": 32.216,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "audio",
+      "elapsed_s": 33.115,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "audio",
+      "elapsed_s": 33.036,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "video",
+      "elapsed_s": 32.184,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "video",
+      "elapsed_s": 32.231,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "audio",
+      "elapsed_s": 32.979,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "audio",
+      "elapsed_s": 33.105,
+      "video_frames": 960,
+      "audio_frames": 1500
+    },
+    {
+      "master_clock": "video",
+      "elapsed_s": 32.254,
+      "video_frames": 960,
+      "audio_frames": 1500
+    }
+  ]
+}

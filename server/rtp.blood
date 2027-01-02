@@ -21,6 +21,9 @@ priv enum RtpBoundary { Open, Ended, Damaged }
 
 priv struct RtpState {
     ssrc: Option<u32> = .None,
+    last_sr: u64 = 0,
+    lsr: u32 = 0,
+    mapping: Option<ClockSample> = .None,
     highest: u64 = 0,
     timestamp: u32 = 0,
     boundary: RtpBoundary = .Ended,
@@ -58,13 +61,15 @@ priv fn rtp_payload(packet: [u8]) -> Option<[u8]> {
     .Some(packet[start..end])
 }
 
-priv fn rtp_ticks(ns: u64) -> u64 {
-    ns / 100_000 * 9 + ns % 100_000 * 9 / 100_000
+priv const VIDEO_RATE: u64 = 90_000
+
+priv fn rtp_ticks(ns: u64, rate: u64) -> u64 {
+    ns / SECOND * rate + ns % SECOND * rate / SECOND
 }
 
 // RFC 3550 A.8. Wrap only the difference at 32 bits.
-priv fn rtp_arrival(mut state: RtpState, timestamp: u32, now_ns: u64) {
-    let transit = (rtp_ticks(now_ns) + 0x1_0000_0000 - timestamp.to_u64()).to_u32()
+priv fn rtp_arrival(mut state: RtpState, timestamp: u32, now_ns: u64, rate: u64) {
+    let transit = (rtp_ticks(now_ns, rate) + 0x1_0000_0000 - timestamp.to_u64()).to_u32()
     if state.received > 0 {
         let d = (transit.to_i64() - state.transit.to_i64()).to_i32()
         state.jitter16 = state.jitter16 + d.to_i64().abs().to_u64() - ((state.jitter16 + 8) >> 4)
@@ -73,21 +78,19 @@ priv fn rtp_arrival(mut state: RtpState, timestamp: u32, now_ns: u64) {
     state.received += 1
 }
 
-priv fn rtp_packet(mut state: RtpState, packet: [u8], payload_type: u8,
-    sps: [u8], pps: [u8], now_ns: u64) -> RtpEvent {
-    let .Some(data) = rtp_payload(packet) else { return RtpEvent { kind: .Fatal } }
+priv fn rtp_header(mut state: RtpState, packet: [u8], payload_type: u8,
+    octets: u64, now_ns: u64, rate: u64) -> RtpEvent {
     if (packet[1] & 127) != payload_type { return RtpEvent { kind: .PayloadMismatch } }
     let ssrc = std.bytes.load_u32_be(packet, 8)
     let seq = std.bytes.load_u16_be(packet, 2)
     let timestamp = std.bytes.load_u32_be(packet, 4)
-    let event = RtpEvent { kind: .Include, seq, timestamp, octets: data.len }
+    let event = RtpEvent { kind: .Include, seq, timestamp, octets }
     if state.ssrc is .Some(bound) && bound != ssrc {
         return RtpEvent { kind: .Fatal, ..event }
     }
     state.ssrc = .Some(ssrc)
-    rtp_arrival(mut state, timestamp, now_ns)
-    let first = state.expected == 0
-    if first {
+    rtp_arrival(mut state, timestamp, now_ns, rate)
+    if state.expected == 0 {
         state.highest = seq.to_u64()
         state.expected = 1
     } else {
@@ -99,12 +102,21 @@ priv fn rtp_packet(mut state: RtpState, packet: [u8], payload_type: u8,
         state.highest += delta.to_u64()
         state.expected += delta.to_u64()
     }
+    event
+}
+
+priv fn rtp_packet(mut state: RtpState, packet: [u8], payload_type: u8,
+    sps: [u8], pps: [u8], now_ns: u64) -> RtpEvent {
+    let .Some(data) = rtp_payload(packet) else { return RtpEvent { kind: .Fatal } }
+    let first = state.expected == 0
+    let event = rtp_header(mut state, packet, payload_type, data.len, now_ns, VIDEO_RATE)
+    if !(event.kind is .Include) { return event }
 
     // RFC 3550 section 5.1. B pictures can have earlier presentation times in decode order.
-    let start = first || timestamp != state.timestamp
+    let start = first || event.timestamp != state.timestamp
     if start {
         event.discard_frame = event.gap > 0 || state.boundary is .Open
-        state.timestamp = timestamp
+        state.timestamp = event.timestamp
         state.boundary = .Open
         state.frame = H264Frame {}
     } else if event.gap > 0 || !(state.boundary is .Open) {

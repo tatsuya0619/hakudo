@@ -2,7 +2,7 @@ namespace hakudo
 
 priv fn test_packet(mut b: Budget, l: Limits) -> Packet {
     let raw = [128u8, 224, 0, 1, 0, 0, 0, 33, 1, 2, 3, 4, 101, 128]
-    let .Some(p) = make_packet(mut b, l, raw, .Rtp, 0x11223344, 33, 2) else {
+    let .Some(p) = make_packet(mut b, l, raw, .Video, 0x11223344, 33, 2) else {
         assert false
         return Packet { body: Shared.new(std.bytes.Bytes.new()), wire: 0, kind: .Response }
     }
@@ -24,10 +24,10 @@ test "partial TCP writes still reserve the whole block until completion" {
     enqueue(mut a, mut b, move p, 2, 2)
     assert b.total == cost && b.refs == 3 && b.bodies == 1
     advance(mut a, mut b, 2, 5)
-    assert a.bytes == 36 && a.count == 2 && a.rtp == 0
+    assert a.bytes == 36 && a.count == 2 && a.video.packets == 0
     assert queue_limit(a, l, 0, 6) == "queue_packets"
     advance(mut a, mut b, 16, 7)
-    assert a.rtp == 1 && a.octets == 2 && a.offset == 0
+    assert a.video.packets == 1 && a.video.octets == 2 && a.offset == 0
     assert queue_limit(a, l, 17, 11) == "" && queue_limit(a, l, 18, 11) == ""
     assert queue_limit(a, l, 19, 11) == "queue_bytes"
     assert queue_limit(a, l, 18, 12) == "queue_timeout"
@@ -46,18 +46,18 @@ test "sender reports advance from the first complete write across PTS reordering
         let l = Limits { packets: 2 }
         let q = new_queue(l)
         let b = Budget {}
-        let s = Session { stage: .Playing, until: 0, rtcp: 1 }
+        let s = Session { stage: .Playing, until: 0, video: .Some(Channels { rtp: 0, rtcp: 1 }) }
         let src = Source {}
         for pts in [0xfffffff0u32, 8984, 2984] {
-            let packet = sample_rtp(q.rtp.to_u16(), pts, true, [0x41u8, 128])
-            let now = q.rtp * 50 * MS
-            if make_packet(mut b, l, packet, .Rtp, 0x10203040, pts, 2) is .Some(p) {
-                enqueue(mut q, mut b, move p, s.rtp, now)
+            let packet = sample_rtp(q.video.packets.to_u16(), pts, true, [0x41u8, 128])
+            let now = q.video.packets * 50 * MS
+            if make_packet(mut b, l, packet, .Video, 0x10203040, pts, 2) is .Some(p) {
+                enqueue(mut q, mut b, move p, 0, now)
             } else { assert false }
             advance(mut q, mut b, 17, now)
             if now == 0 {
                 assert send_report(mut s, mut q, mut src, mut b, l, now) == ""
-                assert q.count == 1 && q.rtp == 0 && q.octets == 0
+                assert q.count == 1 && q.video.packets == 0 && q.video.octets == 0
             }
             advance(mut q, mut b, 1, now + 50 * MS)
         }
@@ -101,7 +101,7 @@ test "wire output resumes inside the interleaving header or payload before contr
                 enqueue(mut q, mut b, move r, 0, now)
             } else { assert false }
             assert flush(fd, mut tls, mut q, mut b, l, b"") == "" && q.count == 0
-            assert q.sent == 26 && q.rtp == 1 && q.octets == 2
+            assert q.sent == 26 && q.video.packets == 1 && q.video.octets == 2
             close_queue(move q, mut b, now)
             let rx = std.bytes.Bytes.new()
             while rx.len() < 26 { assert std.sys.Net.recv_upto(peer, mut rx, 26 - rx.len())? > 0 }
@@ -128,7 +128,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
         let first = sample_rtp(11, 450, false, [124u8, 133, 128])
         let last = sample_rtp(12, 450, true, [124u8, 69, 128, 17])
         for packet in [first.view_of(), last.view_of()] {
-            if make_packet(mut b, l, packet, .Rtp, 0x10203040, 450, (packet.len - 12).to_u16()) is .Some(p) {
+            if make_packet(mut b, l, packet, .Video, 0x10203040, 450, (packet.len - 12).to_u16()) is .Some(p) {
                 f.bytes += p.wire
                 f.packets.push(move p)
             } else { assert false }
@@ -143,7 +143,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
             expected.push_str("reply")
             for start in [0u64, 19, 21, 23, 31, 38] {
                 let q = new_queue(l)
-                let s = Session { stage: .Playing, until: 0, rtp: channel }
+                let s = Session { stage: .Playing, until: 0, video: .Some(Channels { rtp: channel, rtcp: channel + 1 }) }
                 let now = std.sys.Clock.now()
                 assert deliver(mut s, mut q, mut b, l, Publication { frame: 1 }, f, now) == ""
                 stage_frame(mut f.batch, f.packets, channel)
@@ -152,7 +152,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                 } else {
                     assert (try std.sys.Net.send(fd, f.batch.view_of()[..start])).is_ok()
                     advance(mut q, mut b, start, now)
-                    assert q.rtp == 1 && q.octets == 3 && q.first_pts == 450 && q.offset == start - 19
+                    assert q.video.packets == 1 && q.video.octets == 3 && q.video.first_pts == 450 && q.offset == start - 19
                     assert q.count == 1 && q.bytes == 20 && b.refs == 3
                     stage_frame(mut f.batch, f.packets, 8)
                 }
@@ -160,7 +160,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                     enqueue(mut q, mut b, move reply, 0, now)
                 } else { assert false }
                 assert flush(fd, mut tls, mut q, mut b, l, b"") == "" && q.count == 0
-                assert q.sent == expected.len() && q.rtp == 2 && q.octets == 7 && q.first_rtp_at >= now
+                assert q.sent == expected.len() && q.video.packets == 2 && q.video.octets == 7 && q.video.first_rtp_at >= now
                 close_queue(move q, mut b, now)
                 let rx = std.bytes.Bytes.new()
                 while rx.len() < expected.len() {

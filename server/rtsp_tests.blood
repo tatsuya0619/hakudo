@@ -182,7 +182,7 @@ test "RTSPS absolute targets must use the configured origin, including the assig
     assert req.status == 200 && req.path == "/cam/a"
     let .Ok(video) = parse_sdp(publisher_sdp_fixture()) else { assert false; return }
     let reply = response(req, 200, Session { until: 0 },
-        Publication { name: "/cam/a", video: .Some(move video) },
+        Publication { name: "/cam/a", sdp: .Some(move video) },
         Limits { origin: origin.clone() })
     assert reply.contains("Content-Base: $origin/cam/a/\r\n")
     for invalid in [

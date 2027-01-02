@@ -5,23 +5,35 @@ priv const UNBOUND: u64 = std.u64.MAX
 priv linear struct PathState {
     source: Source,
     frame: Frame,
+    audio: Frame,
     members: u64 = 0,
     charged: u64,
     prepaid: u64,
     deferred: bool = false,
 }
 
+priv fn ready_media(path: PathState) -> bool {
+    path.frame.complete || path.audio.complete
+}
+
+priv fn close_frames(move path: PathState, mut b: Budget) {
+    let PathState { frame, audio, .. } = move path
+    close_frame(move frame, mut b)
+    close_frame(move audio, mut b)
+}
+
 priv fn source_cost(l: Limits) -> u64 {
     let description = 4 * (l.sdp_bytes + 256)
     let publisher_input = input_limit(l) + l.sdp_bytes
-    frame_cost(l) + description + publisher_input + 2 * NAME_BYTES
+    frame_cost(l) + l.audio_slots * std.mem.size_of<Packet>() + description + publisher_input + 2 * NAME_BYTES
 }
 
 priv fn frame_reserve(l: Limits) -> u64 {
     let base = source_cost(l) + queue_cost(l)
     if base >= l.stream_bytes { return 0 }
     let largest = l.frame_bytes + l.frame_bytes / 17 * (packet_cost(0) - 4)
-    std.num.min(l.stream_bytes - base, largest)
+    let sound = AUDIO_BYTES + AUDIO_PACKETS * (packet_cost(0) - 4)
+    std.num.min(l.stream_bytes - base, largest + sound)
 }
 
 priv fn path_budget(b: Budget, path: PathState) -> Budget {
@@ -54,7 +66,8 @@ priv fn attach(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
         slot = paths.len()
         assert slot < l.path_slots
         paths.push(PathState {
-            source: Source { path: move publication }, frame: new_frame(l), charged: base, prepaid: base + covered,
+            source: Source { path: move publication }, frame: new_frame(l), audio: new_audio_group(l),
+            charged: base, prepaid: base + covered,
         })
     } else {
         let room = std.num.max(minimum, paths[slot].source.peak_cost)

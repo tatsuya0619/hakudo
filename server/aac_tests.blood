@@ -1,0 +1,169 @@
+namespace hakudo
+
+priv fn publisher_audio_fixture() -> str {
+    let text = "m=audio 0 RTP/AVP 97\r\nb=AS:128\r\n"
+    text.push("a=rtpmap:97 MPEG4-GENERIC/48000/2\r\n")
+    text.push("a=fmtp:97 profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3; config=119056E500\r\n")
+    text.push("a=control:streamid=1\r\n")
+    text
+}
+
+priv fn viewer_audio_fixture() -> str {
+    let text = "m=audio 0 RTP/AVP 97\r\na=control:trackID=1\r\n"
+    text.push("a=rtpmap:97 MPEG4-GENERIC/48000/2\r\n")
+    text.push("a=fmtp:97 profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3; config=1190\r\n")
+    text
+}
+
+test "AAC accepts FFmpeg and short AAC-LC configs only for their advertised clock and channels" {
+    let source = publisher_sdp_fixture()
+    let .Ok(only) = parse_sdp(source) else { assert false; return }
+    assert only.audio.is_none()
+    for rate in [44100u64, 48000] {
+        for channels in [1u8, 2] {
+            let config = if rate == 44100 {
+                if channels == 1 { "1208" } else { "1210" }
+            } else {
+                if channels == 1 { "1188" } else { "1190" }
+            }
+            let track = publisher_audio_fixture().replace("48000/2", "$rate/$channels").replace("1190", config)
+            for suffix in ["", "56E500", "56e500"] {
+                let section = track.replace("56E500", suffix)
+                let .Ok(video) = parse_sdp("$source$section") else { assert false; return }
+                let .Some(audio) = video.audio else { assert false; return }
+                assert audio.track == 1 && audio.payload_type == 97
+                assert audio.rate == rate && audio.channels == channels
+                let expected = viewer_sdp_fixture()
+                expected.push(viewer_audio_fixture().replace("48000/2", "$rate/$channels").replace("1190", config))
+                assert video.text == expected
+            }
+        }
+    }
+}
+
+test "AAC first in ANNOUNCE still produces video first in DESCRIBE with the original payload types" {
+    let source = publisher_sdp_fixture().replace("96", "127").replace("streamid=0", "streamid=1")
+    let first = publisher_audio_fixture().replace("97", "96").replace("streamid=1", "streamid=0")
+    let .Ok(video) = parse_sdp(source.replace("m=video", "${first}m=video")) else { assert false; return }
+    let .Some(audio) = video.audio else { assert false; return }
+    assert video.payload_type == 127 && audio.track == 0 && audio.payload_type == 96
+    let expected = viewer_sdp_fixture().replace("96", "127")
+    expected.push(viewer_audio_fixture().replace("97", "96"))
+    assert video.text == expected
+}
+
+test "AAC normalizes case and attribute order and discards publisher metadata" {
+    let source = publisher_sdp_fixture()
+    source.push("m=audio 0 RTP/AVP 127\r\na=control:streamid=1\r\nb=AS:192\r\n")
+    source.push("a=fmtp:127 Config=1190; Mode=aac-HBR; IndexLength=3; IndexDeltaLength=3; SizeLength=13\r\n")
+    source.push("a=rtpmap:127 mpeg4-generic/48000/2\r\n")
+    let .Ok(video) = parse_sdp(source) else { assert false; return }
+    let expected = viewer_sdp_fixture()
+    expected.push(viewer_audio_fixture().replace("97", "127"))
+    assert video.text == expected
+}
+
+test "SDP rejects missing video, extra tracks, partial audio and mismatched control URLs" {
+    let video = publisher_sdp_fixture()
+    let audio = publisher_audio_fixture()
+    let .Ok(parts) = try video.split_once("m=video") else { assert false; return }
+    let first = audio.replace("streamid=1", "streamid=0")
+    assert parse_sdp("${parts.before}$first") is .Err(.Audio)
+    let session = video.replace("m=video", "a=control:*\r\nm=video")
+    assert parse_sdp("$session$audio").is_ok()
+    assert parse_sdp(session.replace("m=video", "a=control:*\r\nm=video")).is_err()
+    assert parse_sdp("$video$audio$audio") is .Err(.Tracks)
+    assert parse_sdp("$video${audio}m=video 0 RTP/AVP 98\r\n") is .Err(.Tracks)
+    assert parse_sdp(video.replace("m=video", "${first}m=video")).is_err()
+    assert parse_sdp("$video$first") is .Err(.Audio)
+    assert parse_sdp("$video${audio}a=control:streamid=1\r\n") is .Err(.Audio)
+    assert parse_sdp("$video${audio}a=rtpmap:97 MPEG4-GENERIC/48000/2\r\n") is .Err(.Audio)
+    assert parse_sdp("$video${audio}a=fmtp:97 mode=AAC-hbr\r\n") is .Err(.Audio)
+    assert parse_sdp("${video}m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/48000/2\r\n") is .Err(.Audio)
+    for value in ["streamid=2", "streamid=01", "trackID=1", "rtsp://remote/streamid=1"] {
+        let bad = audio.replace("streamid=1", value)
+        assert parse_sdp("$video$bad") is .Err(.Audio)
+    }
+    for line in ["a=control:streamid=1\r\n", "a=rtpmap:97 MPEG4-GENERIC/48000/2\r\n"] {
+        let bad = audio.replace(line, "")
+        assert parse_sdp("$video$bad") is .Err(.Audio)
+    }
+}
+
+test "AAC requires a distinct canonical dynamic payload type shared by all its attributes" {
+    let video = publisher_sdp_fixture()
+    let audio = publisher_audio_fixture()
+    for pt in ["95", "96", "128", "353"] {
+        let bad = audio.replace("97", pt)
+        assert parse_sdp("$video$bad") is .Err(.PayloadType)
+    }
+    for field in ["RTP/AVP ", "a=rtpmap:", "a=fmtp:"] {
+        for number in ["", "096", "097", "98", "97 98"] {
+            let bad = audio.replace("${field}97", "$field$number")
+            assert parse_sdp("$video$bad").is_err()
+        }
+    }
+}
+
+test "AAC rejects unsupported mappings, divergent configs and repeated or extra fmtp parameters" {
+    let video = publisher_sdp_fixture()
+    let audio = publisher_audio_fixture()
+    for mapping in [
+        "opus/48000/2", "MP4A-LATM/48000/2", "MPEG4-GENERIC/32000/2", "MPEG4-GENERIC/48000",
+        "MPEG4-GENERIC/48000/1", "MPEG4-GENERIC/44100/2", "MPEG4-GENERIC/48000/6", "MPEG4-GENERIC/48000/02",
+    ] {
+        let bad = audio.replace("MPEG4-GENERIC/48000/2", mapping)
+        assert parse_sdp("$video$bad") is .Err(.Audio)
+    }
+    for config in ["", "119", "1191", "119000", "119056E501", "119056E50000", "2990", "1190; config=1190"] {
+        let bad = audio.replace("119056E500", config)
+        assert parse_sdp("$video$bad") is .Err(.Audio)
+    }
+    for key in ["mode=AAC-hbr", "sizelength=13", "indexlength=3", "indexdeltalength=3", "config=119056E500"] {
+        let bad = audio.replace("$key;", "").replace("; $key", "")
+        assert parse_sdp("$video$bad") is .Err(.Audio)
+        let repeated = audio.replace("profile-level-id=1", key)
+        assert parse_sdp("$video$repeated") is .Err(.Audio)
+    }
+    for bad in [
+        audio.replace("mode=AAC-hbr", "mode=AAC-lbr"),
+        audio.replace("mode=AAC-hbr", "mode=AAC-hbr;extra=1"),
+        audio.replace("indexlength=3", "indexlength=4"),
+        audio.replace("indexdeltalength=3", "indexdeltalength=4"),
+        audio.replace("sizelength=13", "sizelength=12"),
+        audio.replace("profile-level-id=1", "profile-level-id=2"),
+    ] {
+        assert parse_sdp("$video$bad") is .Err(.Audio)
+    }
+}
+
+test "AAC-hbr accepts one complete AU, a single fragment and multiple complete AUs" {
+    let .Some(single) = aac_payload([0u8, 16, 0, 16, 1, 2]) else { assert false; return }
+    assert single.count == 1 && single.size == 2 && single.bytes == 2
+    let .Some(fragment) = aac_payload([0u8, 16, 255, 248, 1]) else { assert false; return }
+    assert fragment.count == 1 && fragment.size == 8191 && fragment.bytes == 1
+    let .Some(pair) = aac_payload([0u8, 32, 0, 8, 0, 24, 1, 2, 3, 4]) else { assert false; return }
+    assert pair.count == 2 && pair.size == 4 && pair.bytes == 4
+    // FFmpeg groups 33 small AUs for a 48 kHz silent source.
+    let packet = std.bytes.Bytes.with_capacity(101)
+    packet.push_u16_be(528)
+    for _i in 0u64..33 { packet.push_u16_be(8) }
+    for _i in 0u64..33 { packet.push_byte(1) }
+    let .Some(group) = aac_payload(packet) else { assert false; return }
+    assert group.count == 33 && group.bytes == 33 && group.size == 33
+}
+
+test "AAC-hbr rejects truncated headers, nonzero indices, zero-length AUs and extra or missing media" {
+    let packet = [0u8, 32, 0, 8, 0, 8, 1, 2]
+    for n in 0u64..8 { assert aac_payload(packet[..n]).is_none() }
+    for bits in [0u8, 1, 8, 15, 17, 24, 32, 48] {
+        assert aac_payload([0u8, bits, 0, 8, 1]).is_none()
+    }
+    assert aac_payload([255u8, 240, 0, 8, 1]).is_none()
+    assert aac_payload([0u8, 16, 0, 0, 1]).is_none()
+    assert aac_payload([0u8, 16, 0, 9, 1]).is_none()
+    assert aac_payload([0u8, 16, 0, 8, 1, 2]).is_none()
+    assert aac_payload([0u8, 32, 0, 8, 0, 0, 1]).is_none()
+    assert aac_payload([0u8, 32, 0, 8, 0, 15, 1, 2]).is_none()
+    assert aac_payload([0u8, 32, 0, 8, 0, 8, 1, 2, 3]).is_none()
+}

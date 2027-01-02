@@ -103,9 +103,11 @@ priv fn release_peer(move p: Peer, mut poll: std.sys.Poller, mut b: Budget, l: L
 priv fn end_source(mut r: Relay, slot: u64) needs { std.os.Libc } {
     let owner = r.paths[slot].source.path.owner
     if !r.paths[slot].frame.complete && r.paths[slot].frame.bytes > 0 { r.paths[slot].source.incomplete += 1 }
+    if !r.paths[slot].audio.complete && r.paths[slot].audio.bytes > 0 { r.paths[slot].source.audio.incomplete += 1 }
     log_source(mut r.stats, r.paths[slot].source)
     let local = path_budget(r.budget, r.paths[slot])
     clear_frame(mut r.paths[slot].frame, mut local)
+    clear_frame(mut r.paths[slot].audio, mut local)
     settle(mut r.budget, mut r.paths[slot], local)
     for i in 0u64..r.peers.len() {
         if r.peers[i].session.generation == owner && r.peers[i].reason.is_empty() {
@@ -123,8 +125,8 @@ priv fn detach(mut r: Relay, slot: u64, l: Limits) {
     if r.paths[slot].members != 0 { return }
     let .Ok(path) = try r.paths.swap_remove(slot) else { assert false; return }
     assert path.source.path.owner == 0 && path.charged == source_cost(l)
-    let PathState { frame, prepaid, .. } = move path
-    close_frame(move frame, mut r.budget)
+    let prepaid = path.prepaid
+    close_frames(move path, mut r.budget)
     let keep = if r.paths.len() == 0 { source_cost(l) } else { 0u64 }
     refund(mut r.budget, prepaid - keep, false)
     if slot < r.paths.len() {
@@ -225,7 +227,7 @@ priv fn read_ready(mut r: Relay, l: Limits, now: u64)
             continue
         }
         if !ready_to_read(mut r.peers[i], mut r.budget, l, now) { continue }
-        if pending_frame(r.peers[i], r.paths) { continue }
+        if publisher_paused(r.peers[i], r.paths) { continue }
         let cost = read_turn(mut r.peers[i], mut r.paths, mut r.budget, l, now)
         if cost != 0 {
             r.peers[i].readable = true
@@ -234,9 +236,8 @@ priv fn read_ready(mut r: Relay, l: Limits, now: u64)
     }
 }
 
-priv fn offer(mut p: Peer, src: Source, f: Frame, mut b: Budget, l: Limits, now: u64,
-    mut work: u64) -> bool needs { std.os.Libc } {
-    if !is_reader(p.session) || !p.reason.is_empty() { return true }
+priv fn gate_video(mut p: Peer, src: Source, now: u64) {
+    if !is_reader(p.session) || p.session.video.is_none() || !p.reason.is_empty() { return }
     if src.await_idr && p.session.stage is .Playing {
         p.session.stage = .Waiting
         p.session.wait_at = now
@@ -244,7 +245,10 @@ priv fn offer(mut p: Peer, src: Source, f: Frame, mut b: Budget, l: Limits, now:
     if p.session.stage is .Waiting && p.session.wait_at == 0 && src.path.last_input > p.session.wait_after {
         p.session.wait_at = src.path.last_input
     }
-    if !f.complete || p.session.frame >= src.path.frame { return true }
+}
+
+priv fn offer_video(mut p: Peer, src: Source, f: Frame, mut b: Budget, l: Limits, now: u64,
+    mut work: u64) -> bool needs { std.os.Libc } {
     if work >= DEFER_AFTER_PACKETS { return false }
     if p.session.recovering && f.idr && p.writable && !p.retry_idr && oldest_rtp(p.q) != std.u64.MAX {
         p.retry_idr = true
@@ -261,19 +265,69 @@ priv fn offer(mut p: Peer, src: Source, f: Frame, mut b: Budget, l: Limits, now:
     true
 }
 
+priv fn offer_audio(mut p: Peer, path: PathState, mut b: Budget, l: Limits, now: u64, mut work: u64) -> bool {
+    let .Some(pair) = p.session.audio else { return true }
+    if work >= DEFER_AFTER_PACKETS { return false }
+    p.session.audio_group = path.source.path.audio_group
+    work += path.audio.packets.len()
+    if l.resync && !fits_frame(p.q, path.audio, l) {
+        if path.audio.packets.len() > l.packets { terminate(mut p, "queue_packets"); return true }
+        if path.audio.bytes > l.queue_bytes { terminate(mut p, "queue_bytes"); return true }
+        skip_frames(mut p.session, mut p.q, mut b, now, 0)
+        if p.session.stage is .Waiting || !fits_frame(p.q, path.audio, l) {
+            p.q.audio_skipped += 1
+            return true
+        }
+    }
+    let reason = enqueue_group(mut p.q, mut b, l, path.audio, pair.rtp, now)
+    if !reason.is_empty() { terminate(mut p, reason) }
+    true
+}
+
+priv fn pending_offer(s: Session, path: PathState) -> bool {
+    if path.audio.complete {
+        return s.stage is .Playing && s.audio.is_some() && s.audio_group < path.source.path.audio_group
+    }
+    path.frame.complete && is_reader(s) && s.video.is_some() && s.frame < path.source.path.frame
+}
+
+priv fn defer_for_control(p: Peer, f: Frame, l: Limits, had_queue: bool, prime: bool) -> bool {
+    if p.q.count == 0 { return false }
+    if !had_queue { return !(p.session.report_tail is .None) || !fits_frame(p.q, f, l) }
+    if p.retry_media { return false }
+    prime || (!fits_frame(p.q, f, l) && oldest_rtp(p.q) == std.u64.MAX)
+}
+
 priv fn write_path(mut p: Peer, mut path: PathState, mut poll: std.sys.Poller, mut b: Budget,
-    l: Limits, now: u64, mut work: u64) -> bool
+    l: Limits, sampled_at: u64, mut work: u64) -> bool
     needs { OpenSsl, std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
-    if p.reason.is_empty() && p.q.count == 0 && p.session.report_at != 0 && now >= p.session.report_at {
+    let now = sampled_at
+    gate_video(mut p, path.source, now)
+    let queued = p.q.count > 0
+    let prime = is_reader(p.session) && !p.session.mapped && paired_clocks(p.session, path.source)
+    if prime { p.session.report_at = now }
+    let due = p.session.report_at != 0 && now >= p.session.report_at
+    if p.reason.is_empty() && !queued && due && (!p.retry_media || prime) {
+        now = std.sys.Clock.now()
         let reason = send_report(mut p.session, mut p.q, mut path.source, mut b, l, now)
         if !reason.is_empty() { terminate(mut p, reason) }
     }
     let empty = p.q.count == 0
-    let done = offer(mut p, path.source, path.frame, mut b, l, now, mut work)
+    let done = true
+    if p.reason.is_empty() && pending_offer(p.session, path) {
+        let delay = if path.audio.complete { defer_for_control(p, path.audio, l, queued, prime) }
+            else { defer_for_control(p, path.frame, l, queued, prime) }
+        p.retry_media = delay
+        done = if delay { false }
+            else if path.audio.complete { offer_audio(mut p, path, mut b, l, now, mut work) }
+            else { offer_video(mut p, path.source, path.frame, mut b, l, now, mut work) }
+    } else {
+        p.retry_media = false
+    }
     let count = p.q.count
-    let batch = empty && count > 1 && count <= TURN_PACKETS && p.reason.is_empty()
+    let batch = path.frame.complete && empty && count > 1 && count <= TURN_PACKETS && p.reason.is_empty()
         && path.frame.bytes <= path.frame.batch.cap()
-    if batch { stage_frame(mut path.frame.batch, path.frame.packets, p.session.rtp) }
+    if batch && p.session.video is .Some(pair) { stage_frame(mut path.frame.batch, path.frame.packets, pair.rtp) }
     let wire: [u8] = if batch { path.frame.batch.view_of() } else { b"" }
     write_turn(mut p, mut poll, mut b, l, wire, now)
     done
@@ -311,9 +365,10 @@ priv fn write_ready(mut r: Relay, l: Limits, now: u64)
             log_health(mut r.stats, mut r.paths[slot].source, l.health_ns, now)
         }
         r.paths[slot].source.await_idr = false
-        if !r.paths[slot].deferred && r.paths[slot].frame.complete {
+        if !r.paths[slot].deferred && ready_media(r.paths[slot]) {
             let local = path_budget(r.budget, r.paths[slot])
-            clear_frame(mut r.paths[slot].frame, mut local)
+            if r.paths[slot].audio.complete { clear_frame(mut r.paths[slot].audio, mut local) }
+            else { clear_frame(mut r.paths[slot].frame, mut local) }
             settle(mut r.budget, mut r.paths[slot], local)
         }
         r.paths[slot].deferred = false
@@ -323,7 +378,7 @@ priv fn write_ready(mut r: Relay, l: Limits, now: u64)
 priv fn wait_ns(r: Relay, l: Limits, now: u64) -> u64 {
     let next = if r.stopping != 0 { r.stopping } else { now + SECOND }
     for slot in 0u64..r.paths.len() {
-        if r.paths[slot].frame.complete { return 0 }
+        if ready_media(r.paths[slot]) { return 0 }
         let at = r.paths[slot].source.health_at
         if at != 0 && r.stopping == 0 { next = std.num.min(next, at) }
     }
@@ -371,8 +426,7 @@ priv fn finish(move r: Relay, l: Limits) needs { OpenSsl, std.sys.Net, std.sys.P
     let Relay { peers, paths, budget, poll, stats, .. } = move r
     Vec.drain_with(move peers) { move p => release_peer(move p, mut poll, mut budget, l, now, mut stats) }
     Vec.drain_with(move paths) { move path =>
-        let PathState { frame, .. } = move path
-        close_frame(move frame, mut budget)
+        close_frames(move path, mut budget)
     }
     if (try std.sys.Poll.close(mut poll)).is_err() { log_line(mut stats, "event=error reason=poll_close") }
     refund(mut budget, source_cost(l), true)

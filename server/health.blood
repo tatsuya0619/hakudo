@@ -13,9 +13,23 @@ priv fn collect_health(mut src: Source, p: Peer) {
     if is_reader(p.session) { src.health_viewers += 1 }
 }
 
+priv fn progress_state(age: u64, interval: u64, count: u64) -> str {
+    if age >= 2 * interval { "stalled" } else if count == 0 { "starting" } else { "flowing" }
+}
+
+priv fn audio_health_line(src: Source, interval: u64, now: u64) -> str {
+    let age = now - src.audio.progress_at
+    let state = progress_state(age, interval, src.audio.units)
+    let msg = "event=audio_health path_id=${src.path.path_id} gen=${src.path.owner} state=$state"
+    msg.push(" rtp=${src.audio.input.received} aus=${src.audio.units} missing=${src.audio.input.lost}")
+    msg.push(" damaged=${src.audio.damaged} duplicate=${src.audio.duplicate} late=${src.audio.late}")
+    msg.push(" incomplete=${src.audio.incomplete} audio_age_ms=${age / MS}")
+    msg
+}
+
 priv fn health_line(src: Source, interval: u64, now: u64) -> str {
     let age = now - src.progress_at
-    let state = if age >= 2 * interval { "stalled" } else if src.frames == 0 { "starting" } else { "flowing" }
+    let state = progress_state(age, interval, src.frames)
     let msg = "event=health path_id=${src.path.path_id} gen=${src.path.owner} state=$state viewers=${src.health_viewers}"
     msg.push(" rtp=${src.input.received} frames=${src.frames} idr=${src.keys} missing=${src.input.lost} damaged=${src.damaged}")
     msg.push(" duplicate=${src.duplicate} late=${src.late} incomplete=${src.incomplete} frame_age_ms=${age / MS}")
@@ -24,6 +38,7 @@ priv fn health_line(src: Source, interval: u64, now: u64) -> str {
 
 priv fn log_health(mut stats: Stats, mut src: Source, interval: u64, now: u64) needs { std.os.Libc } {
     log_line(mut stats, health_line(src, interval, now))
+    if audio_offer(src.path).is_some() { log_line(mut stats, audio_health_line(src, interval, now)) }
     src.health_viewers = 0
     src.health_at = now + interval
 }

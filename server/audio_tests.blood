@@ -1,0 +1,91 @@
+namespace hakudo
+
+test "audio and video stall independently and only completed units advance health" {
+    let src = Source { frames: 4, progress_at: 220, audio: AudioInput { progress_at: 10 } }
+    assert health_line(src, 100, 240).contains(" state=flowing ")
+    assert audio_health_line(src, 100, 240).contains(" state=stalled ")
+    src.audio.units = 33
+    src.audio.progress_at = 430
+    assert audio_health_line(src, 100, 430).contains(" state=flowing ")
+    assert health_line(src, 100, 430).contains(" state=stalled ")
+}
+
+test "AAC fragments require a final marker and retain their declared size" {
+    let input = AudioInput {}
+    let half = AacPayload { count: 1, size: 6, bytes: 3 }
+    let whole = AacPayload { count: 2, size: 6, bytes: 6 }
+    assert !aac_fragment(mut input, half, true, true)
+    assert !aac_fragment(mut input, whole, true, false)
+    assert aac_fragment(mut input, whole, true, true)
+    assert aac_fragment(mut input, half, true, false)
+    assert !aac_fragment(mut input, whole, false, true)
+    assert !aac_fragment(mut input, AacPayload { size: 4, ..half }, false, true)
+    assert aac_fragment(mut input, half, false, true)
+}
+
+test "report retries cannot defer unsubscribed or already delivered media" {
+    let l = Limits { frame_bytes: 18, frame_slots: allocated_slots<Packet>(1),
+        audio_slots: allocated_slots<Packet>(AUDIO_PACKETS) }
+    let b = Budget {}
+    let path = PathState { frame: new_frame(l), audio: new_audio_group(l), charged: 0, prepaid: 0,
+        source: Source { path: Publication { frame: 3, audio_group: 5 } } }
+    let s = Session { stage: .Playing, until: 1000, report_at: 1, report_tail: .Periodic }
+    path.frame.complete = true
+    s.audio = .Some(Channels { rtp: 2, rtcp: 3 })
+    assert !pending_offer(s, path)
+    s.video = .Some(Channels { rtp: 0, rtcp: 1 })
+    assert pending_offer(s, path)
+    s.frame = 3
+    assert !pending_offer(s, path)
+    path.frame.complete = false
+    path.audio.complete = true
+    assert pending_offer(s, path)
+    s.stage = .Waiting
+    assert !pending_offer(s, path)
+    s.stage = .Playing
+    s.audio_group = 5
+    assert !pending_offer(s, path)
+    close_frames(move path, mut b)
+}
+
+test "a partial write keeps its tail and skips only complete unstarted AAC groups" {
+    provide { std.sys.Net.Live } {
+        let l = Limits { resync: true, packets: 1, frame_bytes: 18,
+            frame_slots: allocated_slots<Packet>(1), audio_slots: allocated_slots<Packet>(AUDIO_PACKETS) }
+        let b = Budget {}
+        let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        let s = Session { stage: .Playing, until: 1000, audio: .Some(Channels { rtp: 2, rtcp: 3 }) }
+        let p = Peer { fd: move fd, token: 2, port: 0, rx: new_input(l), q: new_queue(l), session: move s }
+        let path = PathState { frame: new_frame(l), audio: new_audio_group(l), charged: 0, prepaid: 0,
+            source: Source { path: Publication { audio_group: 1 } } }
+        let packet = test_packet(mut b, l)
+        packet.kind = .Audio
+        path.audio.bytes = packet.wire
+        path.audio.packets.push(move packet)
+        path.audio.complete = true
+        let work = DEFER_AFTER_PACKETS
+        assert !offer_audio(mut p, path, mut b, l, 1, mut work)
+        assert p.q.count == 0 && p.session.audio_group == 0
+        work = 0
+        assert pending_offer(p.session, path)
+        assert offer_audio(mut p, path, mut b, l, 2, mut work)
+        assert !pending_offer(p.session, path)
+        assert p.q.count == 1 && work == 1
+        advance(mut p.q, mut b, 1, 3)
+        path.source.path.audio_group = 2
+        assert offer_audio(mut p, path, mut b, l, 4, mut work)
+        assert p.reason.is_empty() && p.q.count == 1 && p.q.offset == 1
+        assert p.q.audio_skipped == 1 && p.q.skipped == 0
+        advance(mut p.q, mut b, 17, 5)
+        path.source.path.audio_group = 3
+        assert offer_audio(mut p, path, mut b, l, 6, mut work)
+        skip_frames(mut p.session, mut p.q, mut b, 7, 0)
+        assert p.q.count == 0 && p.q.audio_skipped == 2
+        assert p.session.stage is .Playing && !p.session.recovering
+        let Peer { fd, q, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+        close_frames(move path, mut b)
+        close_queue(move q, mut b, 7)
+        assert b.total == 0 && b.stream == 0 && b.refs == 0 && b.queued == 0
+    }
+}

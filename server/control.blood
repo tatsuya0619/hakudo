@@ -3,20 +3,29 @@ namespace hakudo
 @derive(Copy, Show)
 priv enum Stage { Idle, Announced, RecordSetup, Recording, Described, PlaySetup, Waiting, Playing }
 
+@derive(Copy)
+priv struct Channels {
+    rtp: u8,
+    rtcp: u8,
+    peer_ssrc: Option<u32> = .None,
+}
+
 priv struct Session {
     stage: Stage = .Idle,
     generation: u64 = 0,
     id: str = "",
     cseq: Option<u64> = .None,
-    rtp: u8 = 0,
-    rtcp: u8 = 0,
-    peer_ssrc: Option<u32> = .None,
+    video: Option<Channels> = .None,
+    audio: Option<Channels> = .None,
     until: u64,
     report_at: u64 = 0,
+    report_tail: ReportTail = .None,
+    mapped: bool = false,
     wait_at: u64 = 0,
     wait_after: u64 = 0,
     recovering: bool = false,
     frame: u64 = 0,
+    audio_group: u64 = 0,
 }
 
 priv struct Publication {
@@ -25,7 +34,9 @@ priv struct Publication {
     owner: u64 = 0,
     live: bool = false,
     ssrc: u32 = 0,
-    video: Option<VideoSdp> = .None,
+    audio_ssrc: u32 = 0,
+    audio_group: u64 = 0,
+    sdp: Option<StreamSdp> = .None,
     frame: u64 = 0,
     last_input: u64 = 0,
 }
@@ -55,17 +66,32 @@ priv fn status_text(status: u64) -> str {
     }
 }
 
-priv fn session_setup(mut s: Session, req: Request) -> u64 needs { std.sys.Random } {
-    let record = s.stage is .Announced
-    if !record && !(s.stage is .Described) { return 455 }
+priv fn audio_offer(stream: Publication) -> Option<AudioSdp> {
+    if stream.sdp is .Some(description) { return description.audio }
+    .None
+}
+
+priv fn session_setup(mut s: Session, stream: Publication, req: Request) -> u64 needs { std.sys.Random } {
+    let record = s.stage is .Announced | .RecordSetup
+    if !record && !(s.stage is .Described | .PlaySetup) { return 455 }
     if record != req.record { return 461 }
     let target: Target = if record { .PublisherTrack } else { .ViewerTrack }
     if req.target != target { return 404 }
-    let .Ok(nonce) = try std.sys.Random.bytes(16) else { return 503 }
-    s.id = std.enc.hex_str(nonce)
-    s.stage = if record { .RecordSetup } else { .PlaySetup }
-    s.rtp = req.rtp
-    s.rtcp = req.rtcp
+    let audio = false
+    if audio_offer(stream) is .Some(offer) {
+        audio = req.track == (if record { offer.track } else { 1u8 })
+    } else if req.track != 0 { return 404 }
+    if !s.id.is_empty() && req.session != s.id { return 454 }
+    if (audio && s.audio.is_some()) || (!audio && s.video.is_some()) { return 455 }
+    let other = if audio { s.video } else { s.audio }
+    if other is .Some(pair) && req.rtp <= pair.rtcp && req.rtcp >= pair.rtp { return 461 }
+    if s.id.is_empty() {
+        let .Ok(nonce) = try std.sys.Random.bytes(16) else { return 503 }
+        s.id = std.enc.hex_str(nonce)
+        s.stage = if record { .RecordSetup } else { .PlaySetup }
+    }
+    let channels = Channels { rtp: req.rtp, rtcp: req.rtcp }
+    if audio { s.audio = .Some(channels) } else { s.video = .Some(channels) }
     200
 }
 
@@ -92,19 +118,21 @@ priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Req
         if req.path != "*" && req.path != stream.name { return 404 }
     }
     if req.method == "OPTIONS" { return 200 }
-    if req.method == "SETUP" { return session_setup(mut s, req) }
+    if req.method == "SETUP" { return session_setup(mut s, stream, req) }
     if req.method == "ANNOUNCE" {
         if !(s.stage is .Idle) || stream.owner != 0 { return 455 }
-        let video = match parse_sdp(body, listen) {
+        let sdp = match parse_sdp(body, listen) {
             .Ok(value) => move value,
             .Err(error) => {
                 reason = sdp_reason(error)
                 return 415
             },
         }
-        let .Ok(random) = try std.sys.Random.bytes(4) else { return 503 }
+        let .Ok(random) = try std.sys.Random.bytes(8) else { return 503 }
         let ssrc = std.bytes.load_u32_be(random, 0)
-        stream = Publication { name: req.path.clone(), owner: token, video: .Some(move video), ssrc }
+        let audio_ssrc = std.bytes.load_u32_be(random, 4)
+        if audio_ssrc == ssrc { audio_ssrc = ssrc ^ 1 }
+        stream = Publication { name: req.path.clone(), owner: token, sdp: .Some(move sdp), ssrc, audio_ssrc }
         s.generation = token
         s.stage = .Announced
         return 200
@@ -121,13 +149,15 @@ priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Req
     match req.method {
         "GET_PARAMETER" | "TEARDOWN" => 200,
         "RECORD" if s.stage is .RecordSetup => {
+            if s.video.is_none() || (audio_offer(stream).is_some() && s.audio.is_none()) { return 455 }
             stream.live = true
             s.stage = .Recording
             200
         },
         "PLAY" if s.stage is .PlaySetup && stream.live => {
-            s.stage = .Waiting
+            s.stage = if s.video.is_some() { .Waiting } else { .Playing }
             s.frame = stream.frame
+            s.audio_group = stream.audio_group
             s.wait_at = 0
             s.wait_after = stream.last_input
             200
@@ -148,21 +178,21 @@ priv fn response(req: Request, status: u64, s: Session, stream: Publication, l: 
         match req.method {
             "OPTIONS" => reply.push("Public: OPTIONS, ANNOUNCE, DESCRIBE, SETUP, RECORD, PLAY, GET_PARAMETER, TEARDOWN\r\n"),
             "DESCRIBE" => {
-                if stream.video is .Some(video) {
+                if stream.sdp is .Some(sdp) {
                     let origin = if l.origin.is_empty() { "rtsp://127.0.0.1:${l.port}" } else { l.origin.clone() }
                     reply.push("Content-Base: $origin${stream.name}/\r\nContent-Type: application/sdp\r\n")
-                    reply.push("Content-Length: ${video.text.len()}\r\n\r\n")
-                    reply.push(video.text)
+                    reply.push("Content-Length: ${sdp.text.len()}\r\n\r\n")
+                    reply.push(sdp.text)
                     return reply
                 }
             },
             "SETUP" => {
-                reply.push("Transport: RTP/AVP/TCP;unicast;interleaved=${s.rtp}-${s.rtcp}")
+                reply.push("Transport: RTP/AVP/TCP;unicast;interleaved=${req.rtp}-${req.rtcp}")
                 if req.record {
                     reply.push(";mode=record\r\n")
                 } else {
                     let id = std.bytes.Bytes.with_capacity(4)
-                    id.push_u32_be(stream.ssrc)
+                    id.push_u32_be(if req.track == 0 { stream.ssrc } else { stream.audio_ssrc })
                     reply.push(";ssrc=${std.enc.hex_str_in(id.view_of(), .Upper)}\r\n")
                 }
             },

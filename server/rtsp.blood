@@ -11,6 +11,7 @@ priv struct Request {
     method: str = "",
     path: str = "",
     target: Target = .Aggregate,
+    track: u8 = 0,
     session: str = "",
     content_length: u64 = 0,
     record: bool = false,
@@ -59,7 +60,7 @@ priv fn stream_name(path: view str) -> str {
     path.to_owned()
 }
 
-priv fn request_path(uri: str, mut target: Target, origin: str) -> str {
+priv fn request_path(uri: str, mut target: Target, mut track: u8, origin: str) -> str {
     if uri == "*" { return "*" }
     let path: view str = uri
     if !origin.is_empty() {
@@ -82,6 +83,16 @@ priv fn request_path(uri: str, mut target: Target, origin: str) -> str {
     }
     if (try path.strip_suffix("/trackID=0")) is .Ok(name) {
         target = .ViewerTrack
+        return stream_name(name)
+    }
+    if (try path.strip_suffix("/streamid=1")) is .Ok(name) {
+        target = .PublisherTrack
+        track = 1
+        return stream_name(name)
+    }
+    if (try path.strip_suffix("/trackID=1")) is .Ok(name) {
+        target = .ViewerTrack
+        track = 1
         return stream_name(name)
     }
     if (try path.strip_suffix("/")) is .Ok(name) { return stream_name(name) }
@@ -111,7 +122,7 @@ priv fn request_status(line: str, fields: Map<str, str>, mut req: Request, origi
     if !parts[2].starts_with("RTSP/") { return 400 }
     if parts[2] != "RTSP/1.0" { return 505 }
     req.method = parts[0].clone()
-    req.path = request_path(parts[1], mut req.target, origin)
+    req.path = request_path(parts[1], mut req.target, mut req.track, origin)
     if req.path.is_empty() || (req.path == "*" && req.method != "OPTIONS") { return 404 }
     if !(req.target is .Aggregate) && req.method != "SETUP" { return 404 }
     if fields.get_view("session") is .Some(value) {

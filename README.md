@@ -1,8 +1,8 @@
 # Hakudo
 
-Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live H.264 streams over TCP without re-encoding. Use a different path for each publisher. Viewers choose a stream by opening its URL.
+Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live H.264 streams with optional [AAC audio](#publish-with-aac-audio) over TCP without re-encoding. Use a different path for each publisher. Viewers choose a stream by opening its URL.
 
-**Start with synthetic video on a single-user machine.** By default, Hakudo accepts unencrypted RTSP only on `127.0.0.1`. Any local process can publish or watch. For a controlled private LAN, [enable RTSPS with client certificates](docs/protected-access.md) and give each client permission to publish or watch specific paths. Read the [security policy](SECURITY.md) first. Audio, recording and UDP remain outside the [supported scope](docs/relay.md).
+**Start with synthetic video on a single-user machine.** By default, Hakudo accepts unencrypted RTSP only on `127.0.0.1`. Any local process can publish or watch. For a controlled private LAN, [enable RTSPS with client certificates](docs/protected-access.md) and give each client permission to publish or watch specific paths. Read the [security policy](SECURITY.md) first. Recording and UDP remain outside the [supported scope](docs/relay.md).
 
 Build from source on an Apple Silicon Mac or Ubuntu 24.04 (x86_64 or arm64). Each platform has one executable, `hakudo`, for both modes. It includes OpenSSL. The [Linux executable](docs/development.md#build-a-static-linux-executable) also includes musl and runs without glibc. We don't distribute prebuilt binaries yet.
 
@@ -33,6 +33,14 @@ In that shell, build the relay and run the test.
 ```
 
 Look for `'frames_each': 180` and a successful exit. Both viewers join an active stream. The test checks their decoded frames against a direct decode and stops the server.
+
+To test sound and video together without a display or speakers, run the [audio playback check](docs/development.md#verify-playback-without-a-display).
+
+```sh
+python3 -B experiments/phase9/playback.py "$(mktemp -d)/audio"
+```
+
+Look for `'video_frames': 420` and `'pairs': 13`. FFplay decodes both tracks. The test compares the timestamps of a white flash and a tone every second. To check decoding without virtual output devices, add `--viewer ffmpeg`. This is the [macOS CI setup](docs/benchmarks/phase-9.md#ci-viewers).
 
 To try two publishers on the same port without a display, run this after the build.
 
@@ -76,7 +84,7 @@ ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=30 \
   -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/live
 ```
 
-Keep `-an` for video-only publishing. Hakudo rejects an audio track with RTSP 415. At 30 fps, `-g 60` gives new viewers a keyframe about every 2 seconds. This example uses the [tested FFmpeg defaults](docs/benchmarks/phase-6.md) for B-frames and packet size.
+Use `-an` for video only. To send sound, use the [AAC example](#publish-with-aac-audio). At 30 fps, `-g 60` gives new viewers a keyframe about every 2 seconds. This example uses the [tested FFmpeg defaults](docs/benchmarks/phase-6.md) for B-frames and packet size.
 
 ### 3. Watch with FFplay
 
@@ -87,6 +95,36 @@ ffplay -autoexit -an -rtsp_transport tcp rtsp://127.0.0.1:8554/live
 ```
 
 Allow a few seconds for the first picture. To add another viewer, run the same command in another terminal. FFplay exits when its publisher finishes.
+
+### Publish with AAC audio
+
+With Hakudo still running, use a new path, `/sync`. In the publisher terminal, generate 75 seconds of H.264 with a stereo test tone.
+
+```sh
+ffmpeg -hide_banner -re -f lavfi \
+  -i 'avsynctest=s=640x360:fr=30:sr=48000:p=1:d=75[out1][out0]' \
+  -map 0:v -map 0:a -pix_fmt yuv420p -c:v libx264 -threads:v 1 \
+  -preset veryfast -g 60 -sc_threshold 0 -c:a aac -ar 48000 -ac 2 \
+  -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/sync
+```
+
+Start FFplay at low volume in the viewer terminal. You should hear one beep per second as the center of the picture flashes.
+
+```sh
+ffplay -autoexit -volume 10 -rtsp_transport tcp rtsp://127.0.0.1:8554/sync
+```
+
+If sound and picture start out of sync, try adding `-muxdelay 0` before `-f rtsp` in the publisher command. This reduced the initial clock difference in our [test with quiet intervals](docs/benchmarks/phase-9.md#startup-and-audio-packet-count) but sent many more audio packets.
+
+To inspect the tracks while publishing, use FFprobe. Look for H.264 at 640×360 and AAC-LC with two channels at 48,000 Hz.
+
+```sh
+ffprobe -hide_banner -v error -rtsp_transport tcp \
+  -show_entries stream=index,codec_name,sample_rate,channels,profile,width,height \
+  -of json rtsp://127.0.0.1:8554/sync
+```
+
+Each publisher must send H.264. It can add one [AAC-LC track](docs/relay.md#aac-audio) at 44.1 or 48 kHz, mono or stereo. An unsupported track rejects the entire publication with RTSP 415. Viewers can select just one track with `-allowed_media_types video` or `-allowed_media_types audio` before the URL.
 
 ### Add a second stream
 
@@ -112,6 +150,7 @@ If you see no video, check the [publishing and playback steps](docs/development.
 
 ## What we tested
 
+- The [audio checks](docs/benchmarks/phase-9.md) cover H.264 with AAC, late joins, loss, reconnection, and audio and video synchronization.
 - The [protected access checks](docs/benchmarks/phase-8.md) cover client identity, per-path permissions, frame progress and the cost of TLS on loopback.
 - We [checked simultaneous playback](docs/benchmarks/phase-7.md) and measured the cost of serving 1,000 local viewers on one path or 100 paths. The load test uses [higher connection and process limits](docs/development.md#set-connection-and-memory-limits).
 - The [H.264 compatibility checks](docs/benchmarks/phase-6.md) cover B-frames, default FFmpeg packet sizes and dynamic RTP payload types.

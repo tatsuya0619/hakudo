@@ -8,7 +8,7 @@ We [removed the fixed connection limit](decisions/0009-connection-limits.md) and
 
 We chose [MIT licensing and single-binary distribution](decisions/0010-oss-distribution.md) and [renamed the project Hakudo](decisions/0011-hakudo.md). [Nix and CI](decisions/0012-nix-ci.md) cover [builds and decoded video checks on Mac and Linux](decisions/0013-linux-playback.md). Ubuntu first added a [separate static build](decisions/0014-linux-static.md). [Phase 8](decisions/0017-protected-access.md) uses a single static Linux executable. We [verified the source import](release.md#source-import) in a fresh repository.
 
-We [published the source](release.md#source-publication) on 2027-01-02 JST and completed the [Phase 6 compatibility checks](benchmarks/phase-6.md). [Phase 7](phases/07-multiple-streams.md) added independent local streams with one H.264 track per path. We checked [path ownership and admission](decisions/0016-multiple-streams.md) and [compared one stream with 1,000 viewers against 100 streams with 10 viewers each](benchmarks/phase-7.md).
+We [published the source](release.md#source-publication) on 2027-01-02 JST and completed the [Phase 6 compatibility checks](benchmarks/phase-6.md). [Phase 7](phases/07-multiple-streams.md) added independent local streams with one H.264 track per path. We checked [path ownership and admission](decisions/0016-multiple-streams.md) and [compared one stream with 1,000 viewers against 100 streams with 10 viewers each](benchmarks/phase-7.md). [Phase 8](phases/08-protected-access.md) added opt-in [mutual TLS and path grants](protected-access.md) with static OpenSSL. We checked [authentication, stream health and delivery](benchmarks/phase-8.md).
 
 ## Next steps
 
@@ -16,8 +16,7 @@ The order below is agreed. Each phase starts with its own plan and ends with a r
 
 | Phase | What changes | What to verify before moving on |
 | --- | --- | --- |
-| [8. LAN access, authentication and monitoring](phases/08-protected-access.md) | Keep plaintext loopback as the default. Use one executable with static OpenSSL for [mutual TLS and per-path grants](protected-access.md). Log frame progress by ID and generation. | Review the [evidence](benchmarks/phase-8.md) for authorization, playback, stalls, cleanup and TLS cost. Check the operating limits and revocation steps before moving on. |
-| 9. Audio | Relay audio alongside H.264. Start with AAC and evaluate Opus. Give each track its own RTP and RTCP state. | Test audio and video together on join, after loss and on reconnect. Measure synchronization and drift over a long run. Keep video-only playback working. |
+| [9. Audio](phases/09-audio.md) | Add one optional AAC track and independent RTP and RTCP state. [Evaluate Opus](research/audio.md#opus) separately. | Review the [AAC subset](decisions/0018-aac.md) and [checks](benchmarks/phase-9.md) for playback, loss, reconnects, long-run synchronization and video-only streams. |
 | 10. RTSP pull and H.265 | Let Hakudo connect to an upstream RTSP source. Evaluate H.265 forwarding separately from the new source mode. | Test upstream loss and reconnect, then verify H.265 decoding and H.264 compatibility independently. Reassess scope and operating limits. |
 
 **Binary distribution remains on hold.** The owner decides separately whether to release v0.1.0 after reviewing platforms, practical use and [distribution requirements](release.md#decisions-before-distribution).
@@ -35,6 +34,8 @@ The phase plans explain the work and the decisions behind the current scope.
 | [4. Comparison and optimization](phases/04-optimization.md) | Compare Hakudo with MediaMTX and measure each change. Try keeping slow viewers connected and resuming at the next IDR frame. | Which use cases should we prioritize? Decide whether to continue, redesign, test further, or stop. |
 | [5. Stability and quality](phases/05-release.md) | Test long runs and distribution under the [agreed loads and tolerances](decisions/0008-phase-5-scope.md). Write instructions for first-time users. | Which source files should we publish? Decide on v0.1.0 separately. |
 | [6. H.264 compatibility and diagnostics](phases/06-h264-compatibility.md) | Check B-frames, default FFmpeg packet sizes and dynamic RTP payload types. Explain rejected input in the server log. | Keep one H.264 track per publisher and [use the validated defaults](decisions/0015-h264-compatibility.md). |
+| [7. Multiple streams](phases/07-multiple-streams.md) | Isolate publishers and viewers by path. | Keep one publisher per path with [shared process and per-path limits](decisions/0016-multiple-streams.md). |
+| [8. LAN access, authentication and monitoring](phases/08-protected-access.md) | Add per-path grants, mutual TLS and progress logs. | Keep [one build](decisions/0017-protected-access.md) and plaintext loopback by default. |
 
 ## How to read a phase plan
 
