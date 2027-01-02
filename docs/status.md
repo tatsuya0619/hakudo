@@ -8,7 +8,7 @@
 
 The [pull implementation](phases/10-rtsp-pull.md) is ready for review. Use [`--pulls FILE`](rtsp-pull.md) to map a trusted RTSP source to a local path. The relay reserves each path, connects before any viewer arrives and retries after source loss. Viewers must reopen that path after it returns. Incoming client authentication stays in place. The outgoing connection uses plaintext RTSP on loopback or an isolated private IPv4 network.
 
-The [loopback checks](benchmarks/phase-10-pull.md) use Hakudo and MediaMTX as sources. They cover decoded H.264 with AAC, protected viewing and reconnects. [Changes in an upstream clock](benchmarks/phase-10-pull.md#when-the-source-clock-changes) can shift audio timestamps for active viewers. We have not tested a physical camera or an upstream LAN connection.
+The [loopback checks](benchmarks/phase-10-pull.md) use Hakudo and MediaMTX as sources. They cover decoded H.264 with AAC, protected viewing and reconnects. The relay now limits [changes to A/V timing](benchmarks/phase-10-pull.md#when-the-source-clock-changes) for active pull viewers. Verify [the initial offset](rtsp-pull.md#check-audio-synchronization) with your source. A source that replaces the original timestamps can opt into `clock=arrival`. Other sources still use sender reports by default. We have not tested a physical camera or an upstream LAN connection.
 
 ## Phase 9
 

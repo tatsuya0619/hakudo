@@ -82,9 +82,15 @@ A viewer that requests both tracks receives sound after the first complete IDR a
 
 The relay terminates [RTCP](../server/rtcp.blood) on each connection. Each track has its own SSRC, sequence history, loss count, jitter and packet counters. By default the relay sends reports every 10 seconds when the queue is empty. A publisher gets a receiver report (RR) on each track that has sent a sender report (SR). A viewer gets SRs with the same CNAME and separate counts for completed packet writes and payload octets. Reports include SDES. Viewer feedback stays on that connection.
 
-For viewers of both tracks, Hakudo uses the [publisher's clock mappings](../server/reports.blood) as soon as both are available. The relay sends an initial pair of SRs, which can have zero counts before the first media write. It advances video at 90 kHz and AAC at its sample rate. The shared time reference keeps report arrival delays from becoming an offset between tracks.
+By default Hakudo uses the [publisher's clock mappings](../server/reports.blood) for viewers of both tracks as soon as both mappings are available. The relay sends an initial pair of SRs, which can have zero counts before the first media write. It advances video at 90 kHz and AAC at its sample rate. The shared time reference keeps report arrival delays from becoming an offset between tracks.
 
-For a single track or while a mapping is missing, each clock advances from its own first completed RTP write. With this fallback, differences in packet arrival or grouping can affect synchronization. Hakudo cannot correct a publisher's inaccurate timestamps. See the [synchronization tests](benchmarks/phase-9.md) and [clock changes during a pull](benchmarks/phase-10-pull.md#when-the-source-clock-changes).
+For a single track or while a mapping is missing, each clock advances from its own first completed RTP write. With this fallback, differences in packet arrival or grouping can affect synchronization. For a publisher that connects to Hakudo, the latest valid pair takes effect immediately. See the [Phase 9 checks](benchmarks/phase-9.md).
+
+For a [pulled stream](rtsp-pull.md#check-audio-synchronization), each viewer of both tracks keeps the video clock already sent to that viewer. Hakudo adjusts audio relative to video, by at most 2 ms per report and 4 ms per second, to the nearest whole sample. During a correction the relay can schedule reports every 500 ms or keep a shorter configured interval. Media packets still carry their original RTP timestamps.
+
+With `clock=sender`, the first valid pair sets the target, even when prior reports used approximate timing. A 100 ms error in this estimate takes about 25 seconds to correct once the pair arrives. Subsequent changes of more than 80 ms from the last accepted relative target leave that target in place. A new viewer starts from the latest available pair. An incorrect initial mapping can still cause persistent skew.
+
+With `clock=arrival`, Hakudo estimates a common timeline once per upstream connection from the first complete AAC group and up to 12 complete video pictures. Every new viewer reuses it. The relay still acknowledges sender reports. Their timestamps do not change the estimate. See [how we tested clock changes](benchmarks/phase-10-pull.md#when-the-source-clock-changes).
 
 ## Connection lifetime and budgets
 
@@ -117,7 +123,7 @@ In protected mode the [process budget](../server/tls.blood) includes 2 MiB more 
 4. **Forward.** Each shared body counts once on the path until the last reference goes away. Only the amount above the frame reservation costs extra process space. If a larger frame or retained data causes pressure, release the viewer holding the oldest RTP on that path, then try again. If necessary, release viewers preparing to play there. If the data still cannot fit, end that publisher.
 5. **Release.** Return the queue charge when the connection closes. Release the path when the last member leaves. Keep the initial source reservation until the process stops.
 
-With [pulls](../server/pull.blood), each mapping keeps its path, source, frame allowance, metadata and outbound connection budget through every retry. This includes a queue and input space for an SDP response. Startup requires room for at least one additional incoming client. One pull on the same Mac with default limits raises the startup reservation to **3,776,248 B**. Actual viewer capacity depends on the remaining budgets and the size of the media.
+With [pulls](../server/pull.blood), each mapping keeps its path, source, frame allowance, metadata and outbound connection budget through every retry. This includes a queue and input space for an SDP response. Startup requires room for at least one additional incoming client. One pull on the same Mac with default limits raises the startup reservation to **3,776,256 B**. Actual viewer capacity depends on the remaining budgets and the size of the media.
 
 Blood 0.0.30 can round up the capacity of both vectors and byte buffers. At startup, the relay checks the capacity of an empty vector of the same type. It enforces the configured count and charges actual capacity to the budget. For input buffers, shared packets and frame batches, the relay [allocates zeroed bytes and clears the length](../server/budget.blood). It checks that the capacity matches the reservation.
 

@@ -16,7 +16,7 @@ Phase 10 starts with pulling H.264 and optional AAC from a trusted source. Revie
 
 | Phase | What changes | What to verify before moving on |
 | --- | --- | --- |
-| [10. RTSP pull](phases/10-rtsp-pull.md) | Map explicit loopback or private IPv4 RTSP sources to local paths. Keep viewer grants and existing push behavior. | Review [source ownership and retries](decisions/0019-rtsp-pull.md) and the [playback and recovery checks](benchmarks/phase-10-pull.md). |
+| [10. RTSP pull](phases/10-rtsp-pull.md) | Map explicit loopback or private IPv4 RTSP sources to local paths. Keep viewer grants and existing push behavior. Use sender reports by default and allow an [arrival estimate per source](rtsp-pull.md#check-audio-synchronization). | Review [source ownership and retries](decisions/0019-rtsp-pull.md) and the [playback and recovery checks](benchmarks/phase-10-pull.md). |
 | 10. H.265 | Evaluate H.265 forwarding independently of the source mode. | Verify H.265 decoding and H.264 compatibility. Reassess scope and operating limits. |
 
 **Binary distribution remains on hold.** The owner decides separately whether to release v0.1.0 after reviewing platforms, practical use and [distribution requirements](release.md#decisions-before-distribution).

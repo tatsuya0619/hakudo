@@ -162,6 +162,8 @@ printf '%s\n' '/front rtsp://127.0.0.1:9554/source' > "$work/pulls.txt"
 
 After `event=pull_live`, open `rtsp://127.0.0.1:8554/front` with FFplay over TCP. Hakudo retries when the source goes offline. Reopen the viewer after the source returns. The [pull guide](docs/rtsp-pull.md) shows how to try this with FFmpeg, configure multiple sources and diagnose a failed connection.
 
+Hakudo uses sender reports to synchronize audio and video by default. If the source replaces the original timestamps, try `clock=arrival` at the end of that source's row and restart Hakudo. [Compare playback](docs/rtsp-pull.md#check-audio-synchronization) before keeping the estimate.
+
 ## What we tested
 
 - The [RTSP pull checks](docs/benchmarks/phase-10-pull.md) cover Hakudo and MediaMTX as sources, protected viewing and recovery after source loss.

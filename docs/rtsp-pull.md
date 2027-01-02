@@ -51,19 +51,36 @@ Replace the test row with a source you operate. The file can name several stream
 
 ```text
 /front rtsp://192.168.10.20:554/Streaming/Channels/101
-/garage rtsp://10.0.1.30/live?channel=1&subtype=0
+/garage rtsp://10.0.1.30/live?channel=1&subtype=0 clock=arrival
 ```
 
 - Give each row a unique [local path](relay.md#stream-names) and a URL separated by whitespace. Omit the trailing slash from the local path. Keep the file outside the repository. Restart Hakudo to change it.
+- An optional third field selects the [clock for that path](#check-audio-synchronization). Omit it or use `clock=sender` to follow the source. Use `clock=arrival` only if the source replaces or omits the original timing. Other values and extra fields prevent startup.
 - Use a regular UTF-8 file of at most 64 KiB. Include at least one mapping. Blank lines and lines that start with `#` after whitespace are ignored. Each mapping uses ASCII.
 - Use `rtsp://`, a numeric IPv4 address, an optional port and a path starting with `/`. The default port is 554. The address must be `127.0.0.1` or in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. The maximum URL length is 2,048 bytes. Use ordinary path segments and percent-encode spaces. Optional query parameters stay upstream.
 - The client rejects user information, fragments, other hosts in track controls and a direct connection to its own listener. It does not follow redirects. Avoid loops involving more than one relay.
 - Use [H.264 with optional AAC-LC](relay.md#aac-audio) over interleaved TCP. See the [supported session descriptions](research/rtsp-pull.md) for the exact fields. Upstream passwords, RTSPS, UDP, H.265, audio-only sources and transcoding are outside this version.
 - On a [protected listener](protected-access.md), grant at least one client `view` access to each local path. The upstream needs no client grant. An authorized push to a reserved path gets `455`, even while the source is offline. Publish other streams on different paths.
 
-## Check a connection
+## Check audio synchronization
 
-If audio jumps or drifts, compare the same stream directly from its source. Hakudo applies updates to the audio and video clocks it receives. In [MediaMTX tests](benchmarks/phase-10-pull.md#when-the-source-clock-changes), the publisher settings and the time a viewer joined affected synchronization even with no packet loss.
+Compare a viewer on Hakudo with a viewer connected directly to the same source. Check the initial offset and watch through at least two [report intervals](relay.md#track-clocks). A stream can start out of sync even without packet loss or later jumps.
+
+- **Audio starts early or late.** Check that both tracks have reliable sender reports. If the source is MediaMTX v1.23.0 and the publisher supplies accurate times, set `useAbsoluteTimestamp: true` under the relevant path, as in the example below. Wait for both mappings and a new keyframe before judging playback. MediaMTX can [skip packets at startup](research/rtsp-pull.md#where-the-two-clocks-come-from) with this setting.
+- **You control only the FFmpeg publisher.** For the tested libx264 and AAC source, try `-tune zerolatency -muxdelay 0` before the RTSP output. Compare the [decoded results](benchmarks/phase-10-pull.md#when-the-source-clock-changes) with your existing settings.
+- **The source does not provide reliable sender reports.** Try `clock=arrival` on that row only, as for `/garage` above. Restart Hakudo and repeat the comparison. The estimate uses the duration of the first complete AAC group and the arrival of complete video pictures. It works best with steady delivery. Different delays on the two tracks, bursts and independent clock drift can all introduce error.
+- **The source clock changes during playback in sender mode.** Hakudo applies small corrections gradually. If the source deliberately changes the relative timing by more than 80 ms, reopen the viewer after the source stabilizes. Reconnecting cannot repair an incorrect source clock. In arrival mode the estimate stays fixed until the upstream connection restarts. Reopening a viewer alone will reuse that estimate.
+
+Add the setting to the existing MediaMTX path for the publisher. Replace `live` with the source path.
+
+```yaml
+paths:
+  live:
+    source: publisher
+    useAbsoluteTimestamp: true
+```
+
+## Check a connection
 
 The relay identifies a pull by its position among the mappings, starting at `pull=1`. It logs no source URL. Use `token` on connection events to match `gen` on [health and end events](relay.md#monitor-frame-progress).
 
