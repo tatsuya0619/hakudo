@@ -191,6 +191,83 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(ends[-1]["frames"], "5")
         self.assertNotIn(name, (self.directory / "server.log").read_text())
 
+    def test_health_deadlines_without_socket_activity(self):
+        self.start("--health-ms", 100, "--publisher-ms", 700)
+        self.client(path="/reserved").call("ANNOUNCE", body=SDP)
+        source = self.client().publish()
+        self.closed(source)
+        self.assertEqual(self.reason(source), "publisher_timeout")
+        rows = entries(self.directory, "health")
+        self.assertTrue(rows)
+        self.assertEqual(len({r["gen"] for r in rows}), 1)
+        self.assertEqual(rows[-1]["state"], "stalled")
+        self.assertEqual({(r["frames"], r["viewers"]) for r in rows}, {("0", "0")})
+        ages = [int(r["frame_age_ms"]) for r in rows]
+        self.assertGreaterEqual(ages[0], 100)
+        self.assertGreaterEqual(ages[-1], 200)
+        self.assertTrue(all(b - a >= 100 for a, b in zip(ages, ages[1:])))
+
+    def test_health_distinguishes_stalled_and_flowing_paths_and_recovers(self):
+        self.start("--health-ms", 100)
+        name = "/private/camera-A"
+        source = self.client(path=name).publish(SDP.replace(b"No Name", b"private-title"))
+        viewer = self.client(path=name).play()
+        self.client(path=name).call("DESCRIBE")
+        other = self.client().publish()
+        reader = self.client().play()
+        tokens = {int(r["port"]): r["token"] for r in entries(self.directory, "accepted")}
+
+        def latest(peer):
+            rows = entries(self.directory, "health")
+            return next((r for r in reversed(rows) if r["gen"] == tokens[peer.port]), {})
+
+        source.send(rtp(1), rtp(2, b"\x7c\x85\x80", marker=False), rtp(4, b"\x7c\x45\x00", timestamp=6000))
+        viewer.expect(rtp(1))
+        seq = 0
+        until = time.monotonic() + 3
+        while time.monotonic() < until:
+            seq += 1
+            source.send(rtp(4))
+            other.send(rtp(seq))
+            reader.expect(rtp(seq))
+            stalled = latest(source)
+            flowing = latest(other)
+            if (
+                stalled.get("state") == "stalled"
+                and int(stalled["duplicate"]) > 0
+                and flowing.get("state") == "flowing"
+            ):
+                break
+            time.sleep(0.02)
+        else:
+            self.fail(f"missing simultaneous health snapshots: {entries(self.directory, 'health')}")
+        self.assertEqual([stalled[k] for k in ("frames", "idr", "missing", "damaged", "incomplete")], ["1"] * 5)
+        self.assertGreater(int(stalled["duplicate"]), 0)
+        self.assertEqual(int(stalled["rtp"]), 3 + int(stalled["duplicate"]))
+        self.assertGreaterEqual(int(stalled["frame_age_ms"]), 200)
+        self.assertEqual(stalled["viewers"], "1")
+        self.assertEqual(flowing["viewers"], "1")
+        self.assertEqual(flowing["rtp"], flowing["frames"])
+        other.call("TEARDOWN")
+        self.closed(reader)
+        before = len(entries(self.directory, "health"))
+        source.send(rtp(5))
+        viewer.expect(rtp(5))
+        until = time.monotonic() + 3
+        while time.monotonic() < until:
+            rows = entries(self.directory, "health")[before:]
+            recovered = [r for r in rows if r["gen"] == tokens[source.port] and r["state"] == "flowing"]
+            if recovered:
+                break
+            time.sleep(0.01)
+        else:
+            self.fail(f"no recovery after a complete frame: {rows}")
+        self.assertEqual((recovered[0]["frames"], recovered[0]["idr"]), ("2", "2"))
+        self.assertEqual({r["path_id"] for r in entries(self.directory, "health")}, {"0"})
+        log = (self.directory / "server.log").read_text()
+        for private in (name, "private-title", source.session, viewer.session):
+            self.assertNotIn(private, log)
+
     def test_deferred_viewers_receive_complete_frames_on_both_paths(self):
         self.start()
         groups = []
@@ -333,7 +410,10 @@ class RelayTests(unittest.TestCase):
         )
 
     def test_republish_while_old_viewer_drains(self):
-        self.start("--send-buffer", 4096, "--queue-ms", 3000, "--queue-packets", 512, "--queue-bytes", 524288)
+        self.start(
+            "--send-buffer", 4096, "--queue-ms", 3000, "--queue-packets", 512, "--queue-bytes", 524288,
+            "--health-ms", 100,
+        )
         source = self.client().publish()
         old = self.client(rcvbuf=4096).play()
         packets = [rtp(n, KEY + bytes(1186)) for n in range(1, 251)]
@@ -347,6 +427,9 @@ class RelayTests(unittest.TestCase):
         packet = rtp(1, KEY + b"new", payload_type=127)
         replacement.send(packet)
         fresh.expect(packet)
+        row = wait_for(self.directory, "health", len(entries(self.directory, "health")) + 1)
+        self.assertNotEqual(row["gen"], ended["gen"])
+        self.assertEqual((row["viewers"], row["frames"], row["rtp"]), ("1", "1", "1"))
         old.expect(*packets)
         self.closed(old)
         self.assertEqual(self.reason(old), "source_end")
@@ -477,6 +560,7 @@ class RelayTests(unittest.TestCase):
         self.closed(last)
         self.assertEqual(self.reason(source), "publisher_timeout")
         self.assertEqual(self.reason(last), "source_end")
+        self.assertEqual(entries(self.directory, "health"), [])
         self.client().publish()
 
     def test_connection_limit_and_reuse(self):
@@ -550,7 +634,7 @@ class RelayTests(unittest.TestCase):
 
     def test_unread_log_pipe_does_not_stop_playback(self):
         with subprocess.Popen(
-            [BINARY, "--port", "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.base
+            [BINARY, "--port", "0", "--health-ms", "100"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.base
         ) as server:
             try:
                 self.assertTrue(select.select([server.stdout], [], [], 5)[0])
@@ -566,6 +650,9 @@ class RelayTests(unittest.TestCase):
                                 extra.call("OPTIONS")
                         source.send(rtp(seq))
                         viewer.expect(rtp(seq))
+                    time.sleep(0.15)
+                    source.send(rtp(51))
+                    viewer.expect(rtp(51))
                     source.call("TEARDOWN")
                     self.closed(viewer)
             finally:
@@ -580,6 +667,7 @@ class RelayTests(unittest.TestCase):
 
     def test_invalid_command_does_not_open_a_port(self):
         invalid = [["--listen", "0.0.0.0"], ["--port", 65536], ["--stream-bytes", 1], ["--resync", 2]]
+        invalid.extend([["--health-ms", 99], ["--health-ms", 100, "--publisher-ms", 300]])
         if sys.platform == "linux":
             invalid.append(["--resync", 1])
         for args in invalid:

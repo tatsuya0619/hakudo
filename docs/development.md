@@ -78,6 +78,8 @@ Follow the [test stream instructions](../README.md#watch-a-test-stream) to start
 
 By default, Hakudo disconnects a slow viewer if the send queue cannot stay within its limits. On macOS, `./hakudo --resync 1` lets you try [dropping unsent video and waiting for the next IDR on the same connection](relay.md#experimental-recovery-for-slow-viewers). Depending on when reads resume, [video may fail to return even while the connection stays open](benchmarks/phase-4.md#delaying-read-resumption-by-05-seconds). Use this option for comparison experiments.
 
+To [monitor frame progress](relay.md#monitor-frame-progress), add `--health-ms 1000` when starting the relay. Watch the `event=health` lines in its terminal. Stop sending video without closing the publisher connection to see the state change to `stalled`. Stopping FFmpeg with Ctrl+C closes the connection and ends the stream instead.
+
 ## Set connection and memory limits
 
 Pass the limits at startup in `server`. The defaults allow 1,024 connections, 32 MiB per path, and 64 MiB in total. The connection count includes every publisher, viewer and connection in setup. To change only the connection count, specify a positive integer, for example `./hakudo --max-connections 2048`. Passing `0` prevents startup.

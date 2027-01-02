@@ -78,7 +78,7 @@ A pass allows up to 16 accepts, 16 receive operations per connection, and 64 sen
 
 ### How the reservations work
 
-On the [Apple Silicon build with Blood 0.0.30](benchmarks/blood-0-0-30.md), startup reserves **3,141,872 B** with all 1,024 default connections available. This covers 2 MiB for control and shutdown, 1,024 connection slots of 408 B, 68 path slots of 456 B and one source of 595,920 B. Increasing `--max-connections` to 10,000 with enough FDs and the same budgets raises startup to **6,802,256 B**. More connection slots leave room for fewer sources, so this configuration reserves 64 path slots. The `path_slots` field is an upper bound. The process also needs memory for connections and frames.
+The local Apple Silicon build with Blood 0.0.30 reserves **3,144,048 B** at startup with all 1,024 default connections available. This covers 2 MiB for control and shutdown, 1,024 connection slots of 408 B, 68 path slots of 488 B and one source of 595,920 B. Increasing `--max-connections` to 10,000 with enough FDs and the same budgets raises startup to **6,804,304 B**. More connection slots leave room for fewer sources, so this configuration reserves 64 path slots. The `path_slots` field is an upper bound. The process also needs memory for connections and frames.
 
 1. **Accept.** Reserve 128 send slots of 48 B, 2 KiB of initial input and 1 KiB for control per connection by default. Charge larger responses separately for any excess. Count both old and new input buffers during growth. If admission fails here, the socket closes with `event=refused`.
 2. **Bind.** Count the queue against the chosen path as well. Keep room there for the largest frame observed so far, with at least one 14-byte RTP packet plus overhead. If admission fails here, check `event=closed` for `status=503` and `stream_limit` or `process_limit`.
@@ -100,6 +100,22 @@ On macOS, run `./hakudo --resync 1` to try [dropping whole frames and resuming](
 4. The deadline from the first drop to the end of the recovery IDR write is `--session-ms`, 60 seconds by default. Control requests can extend the normal session deadline only. The earlier deadline determines whether the reason is `resync_timeout` or `session_timeout`. The relay also disconnects on a timeout for a partial write or control response, or when one frame exceeds the queue limit.
 
 Free space is an estimate. A write can still be partial when the estimate looks sufficient. If the estimate is unavailable or the OS has 0 unsent bytes, the relay makes as much progress as possible with normal nonblocking writes. Recovery is not guaranteed. After a large sequence number gap, FFmpeg may reject the first RTP packet and fail to resume video even when the relay sends a complete IDR. See the [tests that isolated the effect of sequence numbers](benchmarks/phase-4.md#large-jumps-in-sequence-numbers).
+
+## Monitor frame progress
+
+Start Hakudo with `--health-ms 1000` for one snapshot per second per recording. The default is 0 (off). Use at least 100 ms and keep three intervals shorter than `--publisher-ms`. For a low frame rate, allow at least two normal frame periods per interval to avoid false alarms. Increase the publisher timeout if necessary.
+
+Each `event=health` line describes one publisher generation. Group the lines by `path_id` and `gen`. A local stream has no configured ID and uses `path_id=0`. Use `gen` to find its publisher's connection in the same process. The generation and its counters change when a new publisher takes over a path.
+
+| State | Meaning |
+| --- | --- |
+| `starting` | The publisher entered `RECORD` less than two intervals ago and has yet to complete a frame. |
+| `flowing` | At least one frame completed in the last two intervals. |
+| `stalled` | Two intervals passed since the last complete frame or since `RECORD` if no frame has completed. |
+
+To diagnose a stall, compare consecutive snapshots. If `rtp` stops increasing, check the publisher and the connection. If `rtp` grows while `frames` stays flat, check `missing`, `damaged`, `duplicate`, `late` and `incomplete`. A duplicate packet can keep the connection open without advancing the video. A completed frame resets `frame_age_ms`. The `idr` count tracks complete keyframes. The `viewers` count includes clients waiting for a keyframe and those playing this generation. It excludes older viewers draining queued data. These counters measure relay input and session state. To confirm decoding, [check playback](development.md#verify-playback-without-a-display).
+
+The relay reports snapshots through its existing log. It skips output when the log is full. Check `log_drops` before interpreting gaps. A stall report alone does not disconnect a publisher.
 
 ## Read the logs
 

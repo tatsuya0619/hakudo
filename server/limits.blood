@@ -20,6 +20,7 @@ priv struct Limits {
     rtcp_bytes: u64 = 4096,
     request_ns: u64 = 5_000_000_000,
     publisher_ns: u64 = 10_000_000_000,
+    health_ns: u64 = 0,
     session_ns: u64 = 60_000_000_000,
     report_ns: u64 = 10_000_000_000,
     send_buffer: u64 = 0,
@@ -37,11 +38,14 @@ priv fn usage() -> str {
     text.push("       [--stream-bytes 33554432] [--process-bytes 67108864]\n")
     text.push("       [--header-bytes 16384] [--sdp-bytes 65536] [--rtp-bytes ${MAX_RTP_BYTES}] [--rtcp-bytes 4096]\n")
     text.push("       [--request-ms 5000] [--publisher-ms 10000] [--session-ms 60000]\n")
+    text.push("       [--health-ms 0]\n")
     text.push("RTSP/TCP on 127.0.0.1 only. Use --port 0 to select a free port.\n")
     text.push("--max-connections counts all publishers, viewers and pending connections (default 1024).\n")
     text.push("The soft file descriptor limit minus 16 caps connections. Memory may limit them further.\n")
     text.push("--stream-bytes limits each path. --process-bytes covers all paths and pending connections.\n")
     text.push("Both must be positive and at most 1 GiB. The path limit cannot exceed the process limit.\n")
+    text.push("--health-ms logs per-stream health to stdout. Use 0 to disable or at least 100 ms.\n")
+    text.push("Three health intervals must be shorter than --publisher-ms.\n")
     text.push("On macOS, --resync 1 skips unsent frames and resumes at the next IDR when possible.\n")
     text
 }
@@ -49,6 +53,10 @@ priv fn usage() -> str {
 priv fn configure(mut l: Limits, flag: str, value: u64) -> bool {
     if flag == "--port" && value <= 65535 { l.port = value.to_u16(); return true }
     if flag == "--send-buffer" && value <= 1048576 { l.send_buffer = value; return true }
+    if flag == "--health-ms" && (value == 0 || (value >= 100 && value <= 60000)) {
+        l.health_ns = value * MS
+        return true
+    }
     if flag == "--resync" && value <= 1 {
         l.resync = value == 1
         return !l.resync || std.os.target() is .MacOs
@@ -87,8 +95,22 @@ priv fn settings(args: Vec<str>, fds: u64) -> Option<Limits> {
         n += 2
     }
     if fds < 17 || result.process_bytes < result.stream_bytes { return .None }
+    if 3 * result.health_ns >= result.publisher_ns { return .None }
     result.connections = std.num.min(result.connections, fds - 16)
     .Some(move result)
+}
+
+test "health snapshots leave time to report a stall before publisher timeout" {
+    let .Some(defaults) = settings([], 81) else { assert false; return }
+    assert defaults.health_ns == 0
+    assert settings(["--health-ms", "0", "--publisher-ms", "1"], 81) is .Some(_)
+    let .Some(on) = settings(["--health-ms", "100", "--publisher-ms", "301"], 81) else { assert false; return }
+    assert on.health_ns == 100 * MS
+    assert settings(["--publisher-ms", "300", "--health-ms", "100"], 81) is .None
+    assert settings(["--health-ms", "19999", "--publisher-ms", "60000"], 81) is .Some(_)
+    for value in ["99", "3334", "60001", "18446744073709551615"] {
+        assert settings(["--health-ms", value.clone()], 81) is .None
+    }
 }
 
 test "connection limit uses the requested count and available file descriptors" {

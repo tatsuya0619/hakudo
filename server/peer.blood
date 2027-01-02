@@ -74,6 +74,10 @@ priv fn handle_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l:
     if head.method == "RECORD" || head.method == "PLAY" {
         p.session.report_at = now + l.report_ns
     }
+    if head.method == "RECORD" {
+        paths[p.slot].source.progress_at = now
+        if l.health_ns != 0 { paths[p.slot].source.health_at = now + l.health_ns }
+    }
 }
 
 priv fn receive(mut p: Peer) needs { std.sys.Net } {

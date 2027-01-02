@@ -21,6 +21,7 @@ priv struct Session {
 
 priv struct Publication {
     name: str = "",
+    path_id: u64 = 0,
     owner: u64 = 0,
     live: bool = false,
     ssrc: u32 = 0,

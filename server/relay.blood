@@ -261,6 +261,7 @@ priv fn write_path(mut p: Peer, mut path: PathState, mut poll: std.sys.Poller, m
 priv fn write_ready(mut r: Relay, l: Limits, now: u64)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
     let work = 0u64
+    let monitoring = l.health_ns != 0 && r.stopping == 0
     let n = r.peers.len()
     let start = if r.cursor < n { r.cursor } else { 0u64 }
     let next = n
@@ -275,6 +276,9 @@ priv fn write_ready(mut r: Relay, l: Limits, now: u64)
         let local = path_budget(r.budget, r.paths[slot])
         let done = write_path(mut r.peers[i], mut r.paths[slot], mut r.poll, mut local, l, now, mut work)
         settle(mut r.budget, mut r.paths[slot], local)
+        if monitoring && health_due(r.paths[slot].source, now) {
+            collect_health(mut r.paths[slot].source, r.peers[i])
+        }
         if !done {
             r.paths[slot].deferred = true
             if next == n { next = i }
@@ -282,6 +286,9 @@ priv fn write_ready(mut r: Relay, l: Limits, now: u64)
     }
     r.cursor = if next == n { 0u64 } else { next }
     for slot in 0u64..r.paths.len() {
+        if monitoring && health_due(r.paths[slot].source, now) {
+            log_health(mut r.stats, mut r.paths[slot].source, l.health_ns, now)
+        }
         r.paths[slot].source.await_idr = false
         if !r.paths[slot].deferred && r.paths[slot].frame.complete {
             let local = path_budget(r.budget, r.paths[slot])
@@ -293,10 +300,12 @@ priv fn write_ready(mut r: Relay, l: Limits, now: u64)
 }
 
 priv fn wait_ns(r: Relay, l: Limits, now: u64) -> u64 {
+    let next = if r.stopping != 0 { r.stopping } else { now + SECOND }
     for slot in 0u64..r.paths.len() {
         if r.paths[slot].frame.complete { return 0 }
+        let at = r.paths[slot].source.health_at
+        if at != 0 && r.stopping == 0 { next = std.num.min(next, at) }
     }
-    let next = if r.stopping != 0 { r.stopping } else { now + SECOND }
     for i in 0u64..r.peers.len() {
         next = std.num.min(next, deadline(r.peers[i], l))
         if next <= now { return 0 }

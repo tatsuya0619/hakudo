@@ -23,6 +23,9 @@ priv struct Source {
     keys: u64 = 0,
     peak: u64 = 0,
     peak_cost: u64 = 0,
+    progress_at: u64 = 0,
+    health_at: u64 = 0,
+    health_viewers: u64 = 0,
 }
 
 priv fn frame_cost(l: Limits) -> u64 {
@@ -118,6 +121,7 @@ priv fn ingest(mut src: Source, mut f: Frame, mut b: Budget, l: Limits, data: [u
         f.complete = true
         f.idr = event.idr
         src.frames += 1
+        src.progress_at = now
         if event.idr { src.keys += 1 }
     }
     .Done
