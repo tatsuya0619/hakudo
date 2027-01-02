@@ -30,6 +30,10 @@ def reply(n, fields="", body=b"", status="200 OK"):
     return header.encode() + body
 
 
+def report(channel, ssrc, seconds, tick):
+    return block(channel, struct.pack("!BBHIQIII", 128, 200, 6, ssrc, seconds << 32, tick, 1, 2))
+
+
 class PullTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -128,7 +132,7 @@ class PullTests(unittest.TestCase):
             self.fail("incoming video kept an unanswered OPTIONS request alive")
         self.retry("keepalive_timeout")
 
-    def play_av(self):
+    def play_av(self, count=1):
         self.accept()
         self.describe(VIDEO + AAC)
         self.camera.sendall(reply(2, SESSION + TCP + "3-4\r\n"))
@@ -138,7 +142,7 @@ class PullTests(unittest.TestCase):
         self.camera.sendall(reply(3, SESSION + TCP + "10-11\r\n"))
         self.request(4, "PLAY", self.base)
         self.camera.sendall(reply(4, SESSION))
-        wait_for(self.root, "pull_live")
+        wait_for(self.root, "pull_live", count)
 
     def test_upstream_can_change_channel_numbers_for_both_tracks(self):
         self.start()
@@ -155,29 +159,29 @@ class PullTests(unittest.TestCase):
             viewer.expect(rtp(1))
             audio.expect(sample)
 
+    def audio_offset(self, viewer):
+        viewer.channel = 0
+        video = viewer.read_block(report=True)
+        viewer.channel = 2
+        audio = viewer.read_block(report=True)
+        self.assertEqual((video[1], audio[1]), (200, 200))
+        self.assertEqual(video[8:16], audio[8:16])
+        return int.from_bytes(audio[16:20], "big") - int.from_bytes(video[16:20], "big") * 48000 / 90000
+
+    def setup_av(self, viewer):
+        viewer.call("DESCRIBE")
+        viewer.setup(False)
+        viewer.call("SETUP", track="/trackID=1", fields=TCP + "2-3\r\n")
+        viewer.call("PLAY")
+
     def test_paired_viewer_tracks_small_corrections_without_following_clock_jumps(self):
-        def report(channel, ssrc, seconds, tick):
-            return block(channel, struct.pack("!BBHIQIII", 128, 200, 6, ssrc, seconds << 32, tick, 1, 2))
-
-        def audio_offset(viewer):
-            viewer.channel = 0
-            video = viewer.read_block(report=True)
-            viewer.channel = 2
-            audio = viewer.read_block(report=True)
-            self.assertEqual((video[1], audio[1]), (200, 200))
-            self.assertEqual(video[8:16], audio[8:16])
-            return int.from_bytes(audio[16:20], "big") - int.from_bytes(video[16:20], "big") * 48000 / 90000
-
         self.start("--rtcp-ms", 250)
         self.play_av()
         with closing(Client(self.port)) as viewer:
-            viewer.call("DESCRIBE")
-            viewer.setup(False)
-            viewer.call("SETUP", track="/trackID=1", fields=TCP + "2-3\r\n")
-            viewer.call("PLAY")
+            self.setup_av(viewer)
             start = 1200
             self.camera.sendall(report(4, SSRC, 100, 0) + report(11, SSRC + 1, 100, start))
-            last = audio_offset(viewer)
+            last = self.audio_offset(viewer)
             self.assertAlmostEqual(last, start, delta=1)
             sample = rtp(1, b"\x00\x10\x00\x18abc", payload_type=97, ssrc=SSRC + 1, timestamp=1024)
             self.camera.sendall(block(3, rtp(1)) + block(10, sample))
@@ -190,11 +194,11 @@ class PullTests(unittest.TestCase):
             for seconds, change in ((110, 21714), (120, -21714)):
                 tick = start + (seconds - 100) * 48000 + change
                 self.camera.sendall(report(11, SSRC + 1, seconds, tick))
-                self.assertAlmostEqual(audio_offset(viewer), start, delta=1)
+                self.assertAlmostEqual(self.audio_offset(viewer), start, delta=1)
 
             self.camera.sendall(report(11, SSRC + 1, 130, start + 30 * 48000 + 434))
             for _ in range(11):
-                current = audio_offset(viewer)
+                current = self.audio_offset(viewer)
                 self.assertLessEqual(abs(current - last), 96 + 2)  # 2 ms plus rounding at both ends
                 last = current
             self.assertAlmostEqual(last, start + 434, delta=1)
@@ -205,8 +209,37 @@ class PullTests(unittest.TestCase):
                 + report(11, SSRC + 1, 140, start + 40 * 48000 + 434 + 79 * 48)
             )
             for _ in range(3):
-                last = audio_offset(viewer)
+                last = self.audio_offset(viewer)
             self.assertAlmostEqual(last, start + 434 - 2 * 48, delta=2)
+
+    def test_clock_choice_is_per_pull_and_resets_after_reconnect(self):
+        self.file.write_text(f"/live {self.url} clock=arrival\n/other {self.url} clock=sender\n")
+        self.start("--rtcp-ms", 200)
+        for generation, stamp in enumerate((0, 48000)):
+            sources = []
+            for number in (1, 2):
+                self.play_av(2 * generation + number)
+                sources.append((self.camera, self.reader))
+
+            group = struct.pack("!H", 24 * 16) + b"\x00\x08" * 24 + b"a" * 24
+            sample = rtp(1, group, payload_type=97, ssrc=SSRC + 1, timestamp=stamp)
+            for camera, reader in sources:
+                camera.sendall(
+                    block(3, rtp(1, timestamp=0)) + block(10, sample)
+                    + report(4, SSRC, 100, 0) + report(11, SSRC + 1, 100, 1200)
+                )
+                self.expect_feedback(reader, 4, SSRC, 100)
+                self.expect_feedback(reader, 11, SSRC + 1, 100)
+
+            with closing(Client(self.port)) as estimated, closing(Client(self.port, path="/other")) as sender:
+                self.setup_av(estimated)
+                self.setup_av(sender)
+                self.assertAlmostEqual(self.audio_offset(estimated), stamp + 24 * 1024, delta=80 * 48)
+                self.assertAlmostEqual(self.audio_offset(sender), 1200, delta=1)
+            if generation == 0:
+                for camera, _ in sources:
+                    camera.shutdown(socket.SHUT_RDWR)
+                wait_for(self.root, "pull_retry", 2)
 
     def test_setup_validates_session_and_remapped_pairs_before_play(self):
         self.start()
@@ -237,16 +270,18 @@ class PullTests(unittest.TestCase):
         self.assertEqual(self.process.wait(timeout=3), 0)
         self.assertEqual(entries(self.root, "pull_retry"), [])
 
+    def expect_feedback(self, reader, channel, ssrc, seconds):
+        magic, actual, size = struct.unpack("!BBH", reader.read(4))
+        self.assertEqual((magic, actual), (36, channel))
+        received = reader.read(size)
+        self.assertEqual(received[:2], b"\x81\xc9")
+        self.assertEqual(int.from_bytes(received[8:12], "big"), ssrc)
+        self.assertEqual(int.from_bytes(received[24:28], "big"), seconds << 16)
+
     def test_receiver_report_uses_the_upstream_ssrc_and_channel(self):
         self.start("--rtcp-ms", 100)
-        report = struct.pack("!BBHIQIII", 128, 200, 6, SSRC, 7 << 32, 3000, 1, 2)
-        self.play(first=block(6, rtp(1)) + block(7, report))
-        magic, channel, size = struct.unpack("!BBH", self.reader.read(4))
-        self.assertEqual((magic, channel), (36, 7))
-        received = self.reader.read(size)
-        self.assertEqual(received[:2], b"\x81\xc9")
-        self.assertEqual(int.from_bytes(received[8:12], "big"), SSRC)
-        self.assertEqual(int.from_bytes(received[24:28], "big"), 7 << 16)
+        self.play(first=block(6, rtp(1)) + report(7, SSRC, 7, 3000))
+        self.expect_feedback(self.reader, 7, SSRC, 7)
 
     def test_protected_view_requires_grant_and_reports_the_local_id(self):
         keys = self.root / "keys"
@@ -360,6 +395,7 @@ class PullTests(unittest.TestCase):
         keys = self.root / "keys"
         issue(keys)
         for text in ("", f"/bad {self.url}\n/bad {self.url}", f"/live {self.url} junk",
+                     f"/live {self.url} clock=auto", f"/live {self.url} clock=sender clock=arrival",
                      "/live rtsp://user:private@10.0.0.2/abc", "/live rtsp://example.invalid/path",
                      "/live rtsp://192.0.2.12/live", "/live rtsps://127.0.0.1/live", "/live rtsp:///live",
                      "/live rtsp://:554/x", "/live rtsp://127.0.0.1:/x", "#" * 65537):
