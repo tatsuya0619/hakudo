@@ -1,0 +1,120 @@
+namespace hakudo
+
+@derive(Copy)
+priv struct ClockSample {
+    seconds: u32,
+    fraction: u32,
+    timestamp: u32,
+    received: u64,
+}
+
+// A signed 32-bit difference spans the NTP era boundary.
+priv fn seconds_between(a: ClockSample, b: ClockSample) -> i64 {
+    (a.seconds.to_i64() - b.seconds.to_i64()).to_i32().to_i64()
+}
+
+priv fn observe_clock(mut input: RtpState, mut epoch: Option<ClockSample>, report: RtcpEvent, data: [u8], now: u64) {
+    input.ssrc = .Some(report.sender)
+    input.lsr = report.lsr
+    input.last_sr = now
+    let sample = ClockSample {
+        seconds: std.bytes.load_u32_be(data, 8), fraction: std.bytes.load_u32_be(data, 12),
+        timestamp: std.bytes.load_u32_be(data, 16), received: now,
+    }
+    if sample.seconds == 0 && sample.fraction == 0 { return }
+    if input.mapping is .Some(last) {
+        let seconds = seconds_between(sample, last)
+        if seconds < 0 || (seconds == 0 && sample.fraction <= last.fraction) { return }
+    }
+    if epoch.is_none() { epoch = .Some(sample) }
+    input.mapping = .Some(sample)
+}
+
+priv fn report_received(mut src: Source, mut s: Session, kind: Block, data: [u8], now: u64) -> str {
+    let audio = kind is .AudioReport
+    let local = if audio { src.path.audio_ssrc } else { src.path.ssrc }
+    let upstream = is_source(s)
+    let .Some(pair) = (if audio { s.audio } else { s.video }) else { return "channel" }
+    let remote = if !upstream { pair.peer_ssrc } else if audio { src.audio.input.ssrc } else { src.input.ssrc }
+    let .Some(report) = rtcp_packet(data, upstream, remote, local) else { return "invalid_rtcp" }
+    if report.bye { return "bye" }
+    if report.sr {
+        if audio { observe_clock(mut src.audio.input, mut src.epoch, report, data, now) }
+        else { observe_clock(mut src.input, mut src.epoch, report, data, now) }
+    }
+    if report.rr {
+        pair.peer_ssrc = .Some(report.sender)
+        if audio { s.audio = .Some(pair) } else { s.video = .Some(pair) }
+    }
+    ""
+}
+
+// Project both publisher clocks onto one instant. Arrival skew between reports
+// must not shift one track relative to the other.
+priv fn sender_timestamp(sent: Sent, rate: u64, epoch: Option<ClockSample>, mapping: Option<ClockSample>, now: u64) -> u32 {
+    if epoch is .Some(origin) && mapping is .Some(sample) {
+        let seconds = seconds_between(origin, sample)
+        let fraction = origin.fraction.to_i64() - sample.fraction.to_i64()
+        let adjustment = seconds * rate.to_i64() + fraction * rate.to_i64() / 0x1_0000_0000
+        let elapsed = rtp_ticks(now - origin.received, rate)
+        return (sample.timestamp.to_i64() + adjustment + elapsed.to_i64()).to_u32()
+    }
+    (sent.first_pts.to_u64() + rtp_ticks(now - sent.first_rtp_at, rate)).to_u32()
+}
+
+priv fn track_report(mut input: RtpState, sent: Sent, upstream: bool, ssrc: u32, rate: u64,
+    epoch: Option<ClockSample>, wall: u64, now: u64, prime: bool) -> Option<std.bytes.Bytes> {
+    if upstream {
+        if input.last_sr == 0 { return .None }
+        return .Some(rtcp_rr(ssrc, mut input, input.lsr, now - input.last_sr))
+    }
+    if !prime && sent.packets == 0 { return .None }
+    let ts = sender_timestamp(sent, rate, epoch, input.mapping, now)
+    .Some(rtcp_sr(ssrc, wall, ts, sent.packets, sent.octets))
+}
+
+priv fn queue_report(mut q: Queue, mut b: Budget, l: Limits, data: [u8], channel: u8, now: u64) -> str {
+    let reason = queue_limit(q, l, data.len + 4, now)
+    if !reason.is_empty() { return reason }
+    if !enqueue_control(mut q, mut b, l, data, .Rtcp, channel, now) { return "process_limit" }
+    ""
+}
+
+priv fn paired_clocks(s: Session, src: Source) -> bool {
+    s.video.is_some() && s.audio.is_some() && src.input.mapping.is_some() && src.audio.input.mapping.is_some()
+}
+
+@derive(Copy)
+priv enum ReportTail { None, Periodic, Initial }
+
+priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget, l: Limits, now: u64) -> str
+    needs { std.sys.Clock } {
+    let upstream = s.stage is .Recording
+    let paired = !upstream && paired_clocks(s, src)
+    let prime = paired && !s.mapped
+    let epoch: Option<ClockSample> = if paired { src.epoch } else { .None }
+    let wall = std.sys.Clock.wall().ns.to_u64()
+    s.report_at = now + l.report_ns
+    let continuation = if prime { s.report_tail is .Initial } else { s.report_tail is .Periodic }
+    if !continuation && s.video is .Some(pair) {
+        if track_report(mut src.input, q.video, upstream, src.path.ssrc, VIDEO_RATE, epoch, wall, now, prime) is .Some(data) {
+            let reason = queue_report(mut q, mut b, l, data.view_of(), pair.rtcp, now)
+            if !reason.is_empty() { return reason }
+        }
+    }
+    if s.audio is .Some(pair) && audio_offer(src.path) is .Some(audio) {
+        if q.count > 0 && !queue_limit(q, l, 56, now).is_empty() {
+            s.report_tail = if prime { .Initial } else { .Periodic }
+            s.report_at = now
+            return ""
+        }
+        s.report_tail = .None
+        if track_report(mut src.audio.input, q.audio, upstream, src.path.audio_ssrc,
+            audio.rate, epoch, wall, now, prime) is .Some(data) {
+            let reason = queue_report(mut q, mut b, l, data.view_of(), pair.rtcp, now)
+            if !reason.is_empty() { return reason }
+        }
+    }
+    if prime { s.mapped = true }
+    ""
+}

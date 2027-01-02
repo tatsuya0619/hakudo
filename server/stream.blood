@@ -11,8 +11,8 @@ priv linear struct Frame {
 priv struct Source {
     path: Publication = Publication {},
     input: RtpState = RtpState {},
-    last_sr: u64 = 0,
-    lsr: u32 = 0,
+    audio: AudioInput = AudioInput {},
+    epoch: Option<ClockSample> = .None,
     await_idr: bool = false,
     classified: Option<RtpEvent> = .None,
     duplicate: u64 = 0,
@@ -77,8 +77,8 @@ priv fn close_frame(move f: Frame, mut b: Budget) {
 }
 
 priv fn classify(mut src: Source, mut f: Frame, mut b: Budget, data: [u8], now: u64) -> RtpEvent {
-    let .Some(video) = src.path.video else { return RtpEvent { kind: .Fatal } }
-    let event = rtp_packet(mut src.input, data, video.payload_type, video.sps.view_of(), video.pps.view_of(), now)
+    let .Some(sdp) = src.path.sdp else { return RtpEvent { kind: .Fatal } }
+    let event = rtp_packet(mut src.input, data, sdp.payload_type, sdp.sps.view_of(), sdp.pps.view_of(), now)
     if src.input.ssrc == .Some(src.path.ssrc) { return RtpEvent { kind: .Fatal } }
     src.path.last_input = now
     if event.discard_frame {
@@ -95,66 +95,54 @@ priv fn classify(mut src: Source, mut f: Frame, mut b: Budget, data: [u8], now: 
 
 priv enum Ingest { Done, Pressure { cost: u64 }, Invalid { reason: str } }
 
-priv fn ingest(mut src: Source, mut f: Frame, mut b: Budget, l: Limits, data: [u8], now: u64) -> Ingest {
-    let event = match src.classified {
+priv fn frame_storage(f: Frame) -> u64 {
+    f.bytes + f.packets.len() * (packet_cost(0) - 4)
+}
+
+priv fn ingest(mut path: PathState, mut b: Budget, l: Limits, data: [u8], kind: Block, now: u64) -> Ingest {
+    let audio = kind is .Audio
+    let event = match path.source.classified {
         .Some(e) => e,
-        .None => classify(mut src, mut f, mut b, data, now),
+        .None if audio => classify_audio(mut path.source, mut path.audio, mut b, data, now),
+        .None => classify(mut path.source, mut path.frame, mut b, data, now),
     }
     if event.kind is .PayloadMismatch { return .Invalid("payload_type_mismatch") }
     if event.kind is .Fatal { return .Invalid("invalid_rtp") }
     if !(event.kind is .Include) { return .Done }
-    if data.len + 4 > l.frame_bytes - f.bytes { return .Invalid("frame_bytes") }
+    if !audio && data.len + 4 > l.frame_bytes - path.frame.bytes { return .Invalid("frame_bytes") }
     let cost = packet_cost(data.len)
     if !fits(b, l, cost, true) {
-        src.classified = .Some(event)
+        path.source.classified = .Some(event)
         return .Pressure(cost)
     }
-    src.classified = .None
-    let .Some(p) = make_packet(mut b, l, data, .Rtp, src.path.ssrc, event.timestamp, event.octets.to_u16())
+    path.source.classified = .None
+    let ssrc = if audio { path.source.path.audio_ssrc } else { path.source.path.ssrc }
+    let media: Kind = if audio { .Audio } else { .Video }
+    let .Some(p) = make_packet(mut b, l, data, media, ssrc, event.timestamp, event.octets.to_u16())
         else { return .Invalid("stream_limit") }
-    f.bytes += p.wire
-    f.packets.push(move p)
-    src.peak = std.num.max(src.peak, f.bytes)
-    let frame_storage = f.bytes + f.packets.len() * (packet_cost(0) - 4)
-    src.peak_cost = std.num.max(src.peak_cost, frame_storage)
-    if event.end {
-        f.complete = true
-        f.idr = event.idr
-        src.frames += 1
-        src.progress_at = now
-        if event.idr { src.keys += 1 }
+    if audio {
+        path.audio.bytes += p.wire
+        path.audio.packets.push(move p)
+        if event.end {
+            path.audio.complete = true
+            path.source.audio.units += path.source.audio.count
+            path.source.audio.progress_at = now
+        }
+    } else {
+        path.frame.bytes += p.wire
+        path.frame.packets.push(move p)
+        path.source.peak = std.num.max(path.source.peak, path.frame.bytes)
+        if event.end {
+            path.frame.complete = true
+            path.frame.idr = event.idr
+            path.source.frames += 1
+            path.source.progress_at = now
+            if event.idr { path.source.keys += 1 }
+        }
     }
+    let storage = frame_storage(path.frame) + frame_storage(path.audio)
+    path.source.peak_cost = std.num.max(path.source.peak_cost, storage)
     .Done
-}
-
-priv fn report_received(mut src: Source, mut s: Session, data: [u8], now: u64) -> str {
-    let upstream = is_source(s)
-    let remote = if upstream { src.input.ssrc } else { s.peer_ssrc }
-    let .Some(report) = rtcp_packet(data, upstream, remote, src.path.ssrc) else { return "invalid_rtcp" }
-    if report.bye { return "bye" }
-    if report.sr {
-        src.input.ssrc = .Some(report.sender)
-        src.lsr = report.lsr
-        src.last_sr = now
-    }
-    if report.rr { s.peer_ssrc = .Some(report.sender) }
-    ""
-}
-
-priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget, l: Limits, now: u64) -> str
-    needs { std.sys.Clock } {
-    s.report_at = now + l.report_ns
-    let data = if s.stage is .Recording && src.last_sr != 0 {
-        rtcp_rr(src.path.ssrc, mut src.input, src.lsr, now - src.last_sr)
-    } else if s.stage is .Playing && q.video.packets > 0 {
-        // Keep the sender clock running even when later pictures arrive out of PTS order.
-        let ts = (q.video.first_pts.to_u64() + rtp_ticks(now - q.video.first_rtp_at, VIDEO_RATE)).to_u32()
-        rtcp_sr(src.path.ssrc, std.sys.Clock.wall().ns.to_u64(), ts, q.video.packets, q.video.octets)
-    } else { return "" }
-    let reason = queue_limit(q, l, data.len() + 4, now)
-    if !reason.is_empty() { return reason }
-    if !enqueue_control(mut q, mut b, l, data.view_of(), .Rtcp, s.rtcp, now) { return "process_limit" }
-    ""
 }
 
 priv fn deliver(mut s: Session, mut q: Queue, mut b: Budget, l: Limits, path: Publication, f: Frame, now: u64) -> str {
@@ -169,13 +157,19 @@ priv fn deliver(mut s: Session, mut q: Queue, mut b: Budget, l: Limits, path: Pu
             s.recovering = false
         }
         s.stage = .Playing
+        s.audio_group = path.audio_group
         s.wait_at = 0
     }
+    let .Some(pair) = s.video else { return "" }
+    enqueue_group(mut q, mut b, l, f, pair.rtp, now)
+}
+
+priv fn enqueue_group(mut q: Queue, mut b: Budget, l: Limits, f: Frame, channel: u8, now: u64) -> str {
     for i in 0u64..f.packets.len() {
         let reason = queue_limit(q, l, f.packets[i].wire, now)
         if !reason.is_empty() { return reason }
         let pending = retain_packet(mut b, f.packets[i])
-        enqueue(mut q, mut b, move pending, s.rtp, now)
+        enqueue(mut q, mut b, move pending, channel, now)
     }
     ""
 }

@@ -32,6 +32,7 @@ priv struct Limits {
     path_slots: u64 = 0,
     queue_slots: u64 = 0,
     frame_slots: u64 = 0,
+    audio_slots: u64 = 0,
 }
 
 priv fn usage() -> str {

@@ -5,7 +5,7 @@ test "resync removes whole frames across wrap and preserves control order and ot
     let b = Budget {}
     let q = new_queue(l)
     let other = new_queue(l)
-    let s = Session { stage: .Playing, until: 1000 }
+    let s = Session { stage: .Playing, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) }
     let prev = test_packet(mut b, l)
     enqueue(mut q, mut b, move prev, 0, 1)
     advance(mut q, mut b, 18, 2)
@@ -44,10 +44,10 @@ test "a started frame survives resync even at the boundary between two RTP block
     let first = sample_rtp(11, 450, false, [124u8, 133, 128])
     let last = sample_rtp(12, 450, true, [124u8, 69, 128, 17])
     for n in [2u64, 12, 19, 20, 38] {
-        let s = Session { stage: .Playing, until: 1000 }
+        let s = Session { stage: .Playing, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) }
         let q = new_queue(l)
         for packet in [first.view_of(), last.view_of()] {
-            if make_packet(mut b, l, packet, .Rtp, 0x10203040, 450, (packet.len - 12).to_u16()) is .Some(p) {
+            if make_packet(mut b, l, packet, .Video, 0x10203040, 450, (packet.len - 12).to_u16()) is .Some(p) {
                 enqueue(mut q, mut b, move p, 0, 1)
             } else { assert false }
         }
@@ -72,7 +72,7 @@ test "the next complete IDR counts as a resume only after its final byte is writ
     f.complete = true
     f.bytes = 18
     let q = new_queue(l)
-    let s = Session { stage: .Playing, until: 1000 }
+    let s = Session { stage: .Playing, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) }
     skip_frames(mut s, mut q, mut b, 1, 1)
     assert deliver(mut s, mut q, mut b, l, Publication { frame: 2 }, f, 2) == ""
     assert q.count == 0 && q.skipped == 2 && s.recovering && wait_deadline(s, q, l) == 101
@@ -98,7 +98,7 @@ test "idle queue expiry drops untouched media only and never extends an old cont
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         let p = Peer {
             fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
-            session: Session { stage: .Playing, until: 1000 },
+            session: Session { stage: .Playing, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) },
         }
         let video = test_packet(mut b, l)
         enqueue(mut p.q, mut b, move video, 0, 1)
@@ -124,7 +124,7 @@ test "control admission can shed a full media queue without resetting the recove
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         let p = Peer {
             fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
-            session: Session { stage: .Playing, until: 1000 },
+            session: Session { stage: .Playing, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) },
         }
         let video = test_packet(mut b, l)
         enqueue(mut p.q, mut b, move video, 0, 1)
@@ -150,7 +150,7 @@ test "a queued response does not displace a recovery IDR or reset its deadline" 
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         let p = Peer {
             fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
-            session: Session { stage: .Playing, until: 1000 },
+            session: Session { stage: .Playing, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) },
         }
         let f = new_frame(l)
         let packet = test_packet(mut b, l)
@@ -195,7 +195,7 @@ test "give a writable partial frame just one turn before offering the next IDR" 
             let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             let p = Peer {
                 fd: move fd, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
-                session: Session { stage: .Playing, until: 1000 }, writable: true, watch: .Both,
+                session: Session { stage: .Playing, until: 1000, video: .Some(Channels { rtp: 0, rtcp: 1 }) }, writable: true, watch: .Both,
             }
             let old = test_packet(mut b, l)
             enqueue(mut p.q, mut b, move old, 0, 1)
@@ -210,10 +210,10 @@ test "give a writable partial frame just one turn before offering the next IDR" 
             let src = Source { path: Publication { frame: 3 } }
             let work = 0u64
             p.q.credit_until = 1000
-            assert !offer(mut p, src, f, mut b, l, 4, mut work)
+            assert !offer_video(mut p, src, f, mut b, l, 4, mut work)
             assert p.q.skipped == 1 && p.q.offset == 3 && p.session.frame < 3
             if ready { advance(mut p.q, mut b, 15, 5) }
-            assert offer(mut p, src, f, mut b, l, 6, mut work)
+            assert offer_video(mut p, src, f, mut b, l, 6, mut work)
             assert p.session.frame == 3 && p.q.count == 1 && !p.retry_idr
             if ready {
                 advance(mut p.q, mut b, 18, 7)

@@ -9,7 +9,8 @@ test "RTSP SETUP preserves channels and control fields" (seed: u64, mut t: std.T
     let second = first + 1
     let record = t.pick(2) == 1
     let path = "/cam-${t.pick(1000)}/Feed_$seed.mp4"
-    let track = if record { "$path/streamid=0" } else { "$path/trackID=0" }
+    let index = t.pick(2)
+    let track = if record { "$path/streamid=$index" } else { "$path/trackID=$index" }
     let mode = if record { "record" } else { "play" }
     let label = if t.pick(2) == 1 { "CSeq" } else { "cSEQ" }
     let header = "SETUP rtsp://127.0.0.1:$port$track RTSP/1.0\r\n$label: $cseq\r\n"
@@ -17,7 +18,7 @@ test "RTSP SETUP preserves channels and control fields" (seed: u64, mut t: std.T
     header.push("Transport: RTP/AVP/TCP;unicast;interleaved=$first-$second;mode=\"$mode\"\r\n\r\n")
     let req = parse_request(header)
     assert req.status == 200 && req.method == "SETUP"
-    assert req.path == path && req.session == session && req.cseq == cseq
+    assert req.path == path && req.track == index.to_u8() && req.session == session && req.cseq == cseq
     assert req.target == (if record { Target.PublisherTrack } else { Target.ViewerTrack })
     assert req.record == record && req.rtp == first.to_u8() && req.rtcp == second.to_u8()
 }
@@ -54,7 +55,7 @@ test "RTCP sender reports preserve the sender and the middle NTP bits" (seed: u6
 }
 
 @tag("roundtrip")
-test "SDP normalizes publisher metadata while preserving the H264 parameters" (seed: u64, mut t: std.Tape) {
+test "SDP normalizes publisher metadata and preserves both payload types" (seed: u64, mut t: std.Tape) {
     let origin = "o=- $seed ${t.pick(1000000)} IN IP4 127.0.0.1"
     let pt = 96 + t.pick(32)
     let source = publisher_sdp_fixture().replace("96", "$pt").replace("o=- 0 0 IN IP4 127.0.0.1", origin)
@@ -64,7 +65,22 @@ test "SDP normalizes publisher metadata while preserving the H264 parameters" (s
         source = source.replace("; profile-level-id=64001F", "")
         expected = expected.replace("profile-level-id=64001F; ", "")
     }
-    let .Ok(video) = parse_sdp(source) else { assert false; return }
-    assert video.payload_type == pt.to_u8()
-    assert video.text == expected
+    let has_audio = t.pick(2) == 1
+    let audio_pt = 96 + (pt - 96 + 1 + t.pick(31)) % 32
+    let audio_first = t.pick(2) == 1
+    if has_audio {
+        let track = publisher_audio_fixture().replace("97", "$audio_pt")
+        if audio_first {
+            track = track.replace("streamid=1", "streamid=0")
+            source = source.replace("streamid=0", "streamid=1").replace("m=video", "${track}m=video")
+        } else { source.push(track) }
+        expected.push(viewer_audio_fixture().replace("97", "$audio_pt"))
+    }
+    let .Ok(stream) = parse_sdp(source) else { assert false; return }
+    assert stream.payload_type == pt.to_u8()
+    assert stream.text == expected && stream.audio.is_some() == has_audio
+    if stream.audio is .Some(audio) {
+        assert audio.payload_type == audio_pt.to_u8()
+        assert audio.track == (if audio_first { 0u8 } else { 1u8 })
+    }
 }

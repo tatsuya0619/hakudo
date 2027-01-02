@@ -5,7 +5,9 @@ priv const TURN_PACKETS: u64 = 64
 priv const CONTROL_BYTES: u64 = 1024
 
 @derive(Copy)
-priv enum Kind { Response, Rtp, Rtcp }
+priv enum Kind { Response, Video, Audio, Rtcp }
+
+priv fn is_media(kind: Kind) -> bool { kind is .Video | .Audio }
 
 priv linear struct Packet {
     body: Shared<std.bytes.Bytes>,
@@ -19,18 +21,18 @@ priv linear struct Packet {
 priv fn make_packet(mut b: Budget, l: Limits, data: [u8], kind: Kind,
     ssrc: u32, pts: u32, octets: u16) -> Option<Packet> {
     let cost = packet_cost(data.len)
-    if !reserve(mut b, l, cost, kind is .Rtp) { return .None }
+    if !reserve(mut b, l, cost, is_media(kind)) { return .None }
     let copy = budgeted_buffer(data.len)
     if copy.cap() != data.len {
-        refund(mut b, cost, kind is .Rtp)
+        refund(mut b, cost, is_media(kind))
         return .None
     }
     copy.push_bytes(data)
-    if kind is .Rtp { rtp_set_ssrc(mut copy, ssrc) }
+    if is_media(kind) { rtp_set_ssrc(mut copy, ssrc) }
     let n = if kind is .Response { data.len } else { data.len + 4 }
     b.refs += 1
     b.bodies += 1
-    let marker = kind is .Rtp && (data[1] & 128) != 0
+    let marker = is_media(kind) && (data[1] & 128) != 0
     .Some(Packet { body: Shared.new(move copy), wire: n, kind, pts, octets, marker })
 }
 
@@ -43,7 +45,7 @@ priv fn release_packet(mut b: Budget, move p: Packet) {
     let Packet { body, kind, .. } = move p
     b.refs -= 1
     if body.strong_count() == 1 {
-        refund(mut b, packet_cost(body.with { data => data.cap() }), kind is .Rtp)
+        refund(mut b, packet_cost(body.with { data => data.cap() }), is_media(kind))
         b.bodies -= 1
     }
     Shared.release(move body)
@@ -56,6 +58,7 @@ priv linear struct Pending {
     control_credit: u16 = 0,
 }
 
+@derive(Copy)
 priv struct Sent {
     packets: u64 = 0,
     octets: u64 = 0,
@@ -83,9 +86,11 @@ priv linear struct Queue {
     peak_age: u64 = 0,
     sent: u64 = 0,
     video: Sent = Sent {},
+    audio: Sent = Sent {},
     rtcp: u64 = 0,
     credit_until: u64 = 0,
     skipped: u64 = 0,
+    audio_skipped: u64 = 0,
     resumes: u64 = 0,
     control_room: u16 = 0,
     in_frame: bool = false,
@@ -110,7 +115,7 @@ priv fn oldest(q: Queue) -> u64 {
 
 priv fn oldest_rtp(q: Queue) -> u64 {
     for n in 0u64..q.count {
-        if q.slots[(q.head + n) % q.slots.len()] is .Some(item) && item.packet.kind is .Rtp {
+        if q.slots[(q.head + n) % q.slots.len()] is .Some(item) && is_media(item.packet.kind) {
             return item.since
         }
     }
@@ -188,13 +193,14 @@ priv fn advance(mut q: Queue, mut b: Budget, bytes: u64, now: u64) {
         let .Some(p) = q.slots[q.head] else { assert false; return }
         if end < p.packet.wire { q.offset = end; return }
         end -= p.packet.wire
-        if p.packet.kind is .Rtp {
+        if is_media(p.packet.kind) {
             q.in_frame = !p.packet.marker
-            if p.packet.marker && q.resume_at != 0 {
+            if p.packet.kind is .Video && p.packet.marker && q.resume_at != 0 {
                 q.resumes += 1
                 q.resume_at = 0
             }
-            sent_packet(mut q.video, p.packet, now)
+            if p.packet.kind is .Audio { sent_packet(mut q.audio, p.packet, now) }
+            else { sent_packet(mut q.video, p.packet, now) }
         }
         if p.packet.kind is .Rtcp { q.rtcp += 1 }
         pop_queue(mut q, mut b, now)

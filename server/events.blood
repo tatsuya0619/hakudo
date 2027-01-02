@@ -34,6 +34,7 @@ priv fn log_close(mut stats: Stats, p: Peer, now: u64) needs { std.os.Libc } {
     let msg = "event=closed token=${p.token} port=${p.port} gen=${p.session.generation} state=${p.session.stage}"
     msg.push(" reason=${p.reason} status=${p.status} rx=${p.received} tx=${p.q.sent}")
     msg.push(" rtp=${p.q.video.packets} rtcp_in=${p.reports} rtcp_out=${p.q.rtcp} pending=${p.q.count}")
+    if p.session.audio.is_some() { msg.push(" audio_rtp=${p.q.audio.packets} audio_skipped=${p.q.audio_skipped}") }
     msg.push(" skipped=${p.q.skipped} resumes=${p.q.resumes}")
     msg.push(" peak_n=${p.q.peak_count} peak_bytes=${p.q.peak_bytes} peak_ns=${std.num.max(p.q.peak_age, age)}")
     log_line(mut stats, msg)
@@ -43,6 +44,10 @@ priv fn log_source(mut stats: Stats, src: Source) needs { std.os.Libc } {
     let msg = "event=source_end gen=${src.path.owner} rtp=${src.input.received} missing=${src.input.lost}"
     msg.push(" duplicate=${src.duplicate} late=${src.late} damaged=${src.damaged} incomplete=${src.incomplete} frames=${src.frames}")
     msg.push(" idr=${src.keys} peak_frame=${src.peak}")
+    if audio_offer(src.path).is_some() {
+        msg.push(" audio_rtp=${src.audio.input.received} audio_missing=${src.audio.input.lost} audio_aus=${src.audio.units}")
+        msg.push(" audio_damaged=${src.audio.damaged} audio_incomplete=${src.audio.incomplete}")
+    }
     log_line(mut stats, msg)
 }
 

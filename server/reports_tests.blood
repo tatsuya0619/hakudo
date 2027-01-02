@@ -1,0 +1,94 @@
+namespace hakudo
+
+test "paired RTP clocks cross NTP era and RTP wrap without using the relative arrival time" {
+    let epoch = ClockSample { seconds: 0xffffffff, fraction: 0xc0000000, timestamp: 7, received: SECOND }
+    let later = ClockSample { seconds: 0, fraction: 0x40000000, timestamp: 5, received: 1800 * MS }
+    let sent = Sent { packets: 1, first_pts: 42, first_rtp_at: SECOND }
+    for rate in [44_100u64, 48_000, VIDEO_RATE] {
+        let at = 2 * SECOND
+        assert sender_timestamp(sent, rate, .Some(epoch), .Some(later), at) == (5 + rate / 2).to_u32()
+        assert sender_timestamp(sent, rate, .Some(later), .Some(epoch), at) == (7 + 7 * rate / 10).to_u32()
+        assert sender_timestamp(sent, rate, .None, .Some(later), at) == (42 + rate).to_u32()
+        assert sender_timestamp(sent, rate, .Some(epoch), .None, at) == (42 + rate).to_u32()
+        let before = sender_timestamp(sent, rate, .Some(epoch), .Some(later), SECOND)
+        assert before == (0x1_0000_0000 + 5 - rate / 2).to_u32()
+    }
+}
+
+test "the latest SR supplies feedback but stale and zero clocks cannot retime playback" {
+    let input = rtp_state()
+    let epoch: Option<ClockSample> = .None
+    let data = rtcp_sr(44, 100 * SECOND, 45, 1, 2)
+    for second in [0u32, 10, 9, 10, 0, 11] {
+        data.put_u32_be(8, second)
+        let .Some(report) = rtcp_packet(data, true, .None, 2) else { assert false; return }
+        let now = input.last_sr + SECOND
+        observe_clock(mut input, mut epoch, report, data.view_of(), now)
+        assert input.last_sr == now && input.lsr == report.lsr && input.ssrc == .Some(44)
+        if now == SECOND {
+            assert epoch.is_none() && input.mapping.is_none()
+        } else {
+            let .Some(start) = epoch else { assert false; return }
+            let .Some(current) = input.mapping else { assert false; return }
+            assert start.seconds == 10 && start.received == 2 * SECOND
+            assert current.received == (if second == 11 { now } else { 2 * SECOND })
+        }
+    }
+}
+
+test "audio cannot reset or finish an IDR recovery" {
+    let l = Limits { packets: 3 }
+    let q = new_queue(l)
+    let b = Budget {}
+    q.resume_at = 1
+    for marker in [false, true] {
+        let raw = sample_rtp(11, 450, marker, [0u8, 16, 0, 16, 1])
+        let .Some(packet) = make_packet(mut b, l, raw, .Audio, 5, 450, 5) else { assert false; break }
+        enqueue(mut q, mut b, move packet, 4, 2)
+        advance(mut q, mut b, 20, 3)
+        assert q.offset == 20 && q.audio.packets == (if marker { 1u64 } else { 0u64 })
+        advance(mut q, mut b, 1, 4)
+        assert q.in_frame == !marker
+    }
+    assert q.video.packets == 0 && q.audio.packets == 2 && q.audio.octets == 10
+    assert q.audio.first_pts == 450 && q.audio.first_rtp_at == 4
+    assert q.resumes == 0 && q.resume_at == 1
+    close_queue(move q, mut b, 5)
+    assert b.total == 0 && b.stream == 0 && b.refs == 0
+}
+
+test "the first paired reports supersede a deferred single-track time estimate" {
+    provide { std.sys.Clock.Test } {
+        let offer = publisher_sdp_fixture()
+        offer.push(publisher_audio_fixture())
+        let .Ok(desc) = parse_sdp(offer) else { assert false; return }
+        let l = Limits { packets: 1 }
+        let b = Budget {}
+        let s = Session { stage: .Playing, until: 0, video: .Some(Channels { rtp: 0, rtcp: 1 }),
+            audio: .Some(Channels { rtp: 2, rtcp: 3 }) }
+        let src = Source { path: Publication { sdp: .Some(move desc) } }
+        let q = new_queue(l)
+        q.video.packets = 1
+        assert send_report(mut s, mut q, mut src, mut b, l, SECOND).is_empty()
+        assert q.count == 1 && !s.mapped
+        pop_queue(mut q, mut b, SECOND)
+
+        let epoch = ClockSample { seconds: 100, fraction: 0, timestamp: 1000, received: SECOND }
+        src.epoch = .Some(epoch)
+        src.input.mapping = .Some(epoch)
+        src.audio.input.mapping = .Some(ClockSample { timestamp: 2000, ..epoch })
+        for channel in [1u8, 3] {
+            assert send_report(mut s, mut q, mut src, mut b, l, SECOND).is_empty()
+            if q.slots[q.head] is .Some(item) {
+                assert item.channel == channel
+                item.packet.body.with { data =>
+                    assert std.bytes.load_u32_be(data, 16) == (if channel == 1 { 1000u32 } else { 2000u32 })
+                }
+            } else { assert false }
+            assert s.mapped == (channel == 3)
+            pop_queue(mut q, mut b, SECOND)
+        }
+        close_queue(move q, mut b, SECOND)
+        assert b.total == 0 && b.refs == 0
+    }
+}

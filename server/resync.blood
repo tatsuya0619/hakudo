@@ -2,8 +2,7 @@ namespace hakudo
 
 priv const PROBE_INTERVAL: u64 = 10 * MS
 
-// Even at offset 0, the frame continues if the previous RTP packet had no marker.
-priv fn discard_video(mut q: Queue, mut b: Budget, now: u64) -> u64 {
+priv fn discard_media(mut q: Queue, mut b: Budget, now: u64) -> u64 {
     let started = q.in_frame
     let first_rtp = true
     let kept = 0u64
@@ -12,12 +11,14 @@ priv fn discard_video(mut q: Queue, mut b: Budget, now: u64) -> u64 {
         let index = (q.head + i) % q.slots.len()
         let slot = std.mem.take(mut q.slots[index])
         let .Some(item) = move slot else { assert false; break }
-        if item.packet.kind is .Rtp {
+        if is_media(item.packet.kind) {
             if i == 0 && q.offset > 0 { started = true }
             if first_rtp && !started { q.resume_at = 0 }
             first_rtp = false
             if !started {
-                if item.packet.marker { frames += 1 }
+                if item.packet.marker {
+                    if item.packet.kind is .Video { frames += 1 } else { q.audio_skipped += 1 }
+                }
                 q.peak_age = std.num.max(q.peak_age, now - item.since)
                 q.bytes -= item.packet.wire
                 b.queued -= 1
@@ -38,7 +39,7 @@ priv fn discard_video(mut q: Queue, mut b: Budget, now: u64) -> u64 {
 
 priv fn skip_frames(mut s: Session, mut q: Queue, mut b: Budget, now: u64, incoming: u64) {
     let since = q.resume_at
-    let skipped = incoming + discard_video(mut q, mut b, now)
+    let skipped = incoming + discard_media(mut q, mut b, now)
     if skipped == 0 { return }
     q.skipped += skipped
     if s.recovering { return }

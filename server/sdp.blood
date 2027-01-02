@@ -1,10 +1,27 @@
 namespace hakudo
 
-priv struct VideoSdp {
+priv struct StreamSdp {
     text: str,
     payload_type: u8,
     sps: std.bytes.Bytes,
     pps: std.bytes.Bytes,
+    audio: Option<AudioSdp> = .None,
+}
+
+@derive(Copy)
+priv struct AudioSdp {
+    track: u8,
+    payload_type: u8,
+    rate: u64,
+    channels: u8,
+}
+
+priv struct SdpMedia {
+    track: u8 = 0,
+    payload_type: u8 = 0,
+    control: bool = false,
+    mapping: str = "",
+    fmtp: str = "",
 }
 
 @derive(Copy)
@@ -76,7 +93,7 @@ priv fn matching_ids(sps: [u8], pps: [u8]) -> bool {
     parameter_bits(sps) >= s + 11 && parameter_bits(pps) >= p + 14
 }
 
-priv fn video_parameters(fmtp: str, payload_type: u8) -> Option<VideoSdp> {
+priv fn video_parameters(fmtp: str, payload_type: u8) -> Option<StreamSdp> {
     let parameters = fmtp.splitn(";", 4)
     if parameters.len() > 3 { return .None }
     let mode = false
@@ -106,48 +123,86 @@ priv fn video_parameters(fmtp: str, payload_type: u8) -> Option<VideoSdp> {
         text.push("profile-level-id=$profile; ")
     }
     text.push("sprop-parameter-sets=$sets\r\n")
-    .Some(VideoSdp { text, payload_type, sps, pps })
+    .Some(StreamSdp { text, payload_type, sps, pps })
 }
 
-priv fn parse_sdp(body: [u8], listen: str = "") -> Result<VideoSdp, SdpError> {
+priv fn media_attribute(mut media: SdpMedia, line: str) -> bool {
+    let pt = media.payload_type
+    if line.starts_with("b=AS:") { return true }
+    if !media.control && line == "a=control:streamid=${media.track}" {
+        media.control = true
+    } else if media.mapping.is_empty() && line.starts_with("a=rtpmap:") {
+        let .Ok(mapping) = try line.strip_prefix("a=rtpmap:$pt ") else { return false }
+        if mapping.is_empty() { return false }
+        media.mapping = mapping
+    } else if media.fmtp.is_empty() {
+        let .Ok(parameters) = try line.strip_prefix("a=fmtp:$pt ") else { return false }
+        if parameters.is_empty() { return false }
+        media.fmtp = parameters
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn video_description(media: SdpMedia) -> Result<StreamSdp, SdpError> {
+    if !media.control { return .Err(.Invalid) }
+    let .Ok(codec) = try media.mapping.split_once("/") else { return .Err(.Invalid) }
+    if !rtsp_token(codec.before) || decimal(codec.after).is_none() { return .Err(.Invalid) }
+    if !codec.before.eq_ignore_ascii_case("H264") { return .Err(.Codec) }
+    if codec.after != "90000" { return .Err(.Invalid) }
+    let .Some(video) = video_parameters(media.fmtp, media.payload_type) else { return .Err(.Invalid) }
+    .Ok(move video)
+}
+
+priv fn parse_sdp(body: [u8], listen: str = "") -> Result<StreamSdp, SdpError> {
     let at = 0u64
     if body.len > 65536 || !sdp_preamble(body, mut at, listen) { return .Err(.Invalid) }
-    let payload_type = 0u8
-    let rtpmap = false
-    let control = false
-    let fmtp = ""
+    let video = SdpMedia {}
+    let audio = SdpMedia {}
+    let is_audio = false
+    let aggregate_control = false
     while at < body.len {
         let .Some(line) = control_line(body, mut at) else { return .Err(.Invalid) }
-        if line.starts_with("m=audio ") { return .Err(.Audio) }
-        if payload_type == 0 {
-            if line.starts_with("a=tool:") || line == "a=control:*" { continue }
-            let .Ok(number) = try line.strip_prefix("m=video 0 RTP/AVP ") else { return .Err(.Invalid) }
-            let .Some(n) = decimal(number) else { return .Err(.Invalid) }
-            if number != "$n" { return .Err(.Invalid) }
+        if line.starts_with("m=") {
+            is_audio = line.starts_with("m=audio ")
+            if !is_audio && !line.starts_with("m=video ") { return .Err(.Invalid) }
+            if (is_audio && audio.payload_type != 0) || (!is_audio && video.payload_type != 0) {
+                return .Err(.Tracks)
+            }
+            let prefix = if is_audio { "m=audio 0 RTP/AVP " } else { "m=video 0 RTP/AVP " }
+            let invalid: SdpError = if is_audio { .Audio } else { .Invalid }
+            let .Ok(number) = try line.strip_prefix(prefix) else { return .Err(invalid) }
+            let .Some(n) = decimal(number) else { return .Err(invalid) }
+            if number != "$n" { return .Err(invalid) }
             if n < 96 || n > 127 { return .Err(.PayloadType) }
-            payload_type = n.to_u8()
-        } else if line.starts_with("m=video ") {
-            return .Err(.Tracks)
-        } else if line.starts_with("b=AS:") || line.starts_with("a=framerate:") {
-            continue
-        } else if line == "a=control:streamid=0" && !control {
-            control = true
-        } else if !rtpmap && line.starts_with("a=rtpmap:") {
-            let .Ok(mapping) = try line.strip_prefix("a=rtpmap:$payload_type ") else { return .Err(.Invalid) }
-            let .Ok(codec) = try mapping.split_once("/") else { return .Err(.Invalid) }
-            if !rtsp_token(codec.before) || decimal(codec.after).is_none() { return .Err(.Invalid) }
-            if !codec.before.eq_ignore_ascii_case("H264") { return .Err(.Codec) }
-            if codec.after != "90000" { return .Err(.Invalid) }
-            rtpmap = true
-        } else if fmtp.is_empty() {
-            let .Ok(parameters) = try line.strip_prefix("a=fmtp:$payload_type ") else { return .Err(.Invalid) }
-            if parameters.is_empty() { return .Err(.Invalid) }
-            fmtp = parameters
-        } else {
+            // FFmpeg numbers streamid by ANNOUNCE order. DESCRIBE always puts video first.
+            if is_audio {
+                audio.payload_type = n.to_u8()
+                if video.payload_type != 0 { audio.track = 1 }
+            } else {
+                video.payload_type = n.to_u8()
+                if audio.payload_type != 0 { video.track = 1 }
+            }
+        } else if is_audio {
+            if !media_attribute(mut audio, line) { return .Err(.Audio) }
+        } else if video.payload_type != 0 {
+            if !line.starts_with("a=framerate:") && !media_attribute(mut video, line) { return .Err(.Invalid) }
+        } else if !aggregate_control && line == "a=control:*" {
+            aggregate_control = true
+        } else if !line.starts_with("a=tool:") {
             return .Err(.Invalid)
         }
     }
-    if !control || !rtpmap || fmtp.is_empty() { return .Err(.Invalid) }
-    let .Some(video) = video_parameters(fmtp, payload_type) else { return .Err(.Invalid) }
-    .Ok(move video)
+    if audio.payload_type == 0 { return video_description(video) }
+    if video.payload_type == 0 { return .Err(.Audio) }
+    let .Some(info) = audio_description(audio) else { return .Err(.Audio) }
+    if video.payload_type == audio.payload_type { return .Err(.PayloadType) }
+    let result = match video_description(video) {
+        .Ok(value) => move value,
+        .Err(error) => { return .Err(error) },
+    }
+    result.audio = .Some(info)
+    append_audio_sdp(mut result.text, info)
+    .Ok(move result)
 }

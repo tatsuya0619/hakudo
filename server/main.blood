@@ -20,6 +20,7 @@ priv fn serve(move l: Limits) -> u8
         return 2
     }
     l.frame_slots = allocated_slots<Packet>(l.frame_bytes / 17)
+    l.audio_slots = allocated_slots<Packet>(AUDIO_PACKETS)
     l.queue_slots = allocated_slots<Option<Pending>>(l.packets)
     if !reserve(mut budget, l, source_cost(l), true) {
         std.sys.Stdio.eprintln("hakudo: memory limits do not cover the fixed reservations")
@@ -65,7 +66,7 @@ priv fn serve(move l: Limits) -> u8
     startup.push(" process_limit=${l.process_bytes} stream_limit=${l.stream_bytes}")
     startup.push(" peer_size=${std.mem.size_of<Peer>()} slot_size=${std.mem.size_of<Option<Pending>>()}")
     startup.push(" packet_size=${std.mem.size_of<Packet>()} overhead=${packet_cost(0)}")
-    startup.push(" peer_slots=${l.peer_slots} queue_slots=${l.queue_slots} frame_slots=${l.frame_slots}")
+    startup.push(" peer_slots=${l.peer_slots} queue_slots=${l.queue_slots} frame_slots=${l.frame_slots} audio_slots=${l.audio_slots}")
     startup.push(" path_slots=${l.path_slots} path_size=${std.mem.size_of<PathState>()} frame_reserve=${frame_reserve(l)} control_bytes=$CONTROL_BYTES")
     if protected { startup.push(" transport=rtsps tls_peer=$TLS_PEER_BYTES tls_handshake=$TLS_HANDSHAKE_BYTES") }
     log_line(mut r.stats, startup)

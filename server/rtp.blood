@@ -21,6 +21,9 @@ priv enum RtpBoundary { Open, Ended, Damaged }
 
 priv struct RtpState {
     ssrc: Option<u32> = .None,
+    last_sr: u64 = 0,
+    lsr: u32 = 0,
+    mapping: Option<ClockSample> = .None,
     highest: u64 = 0,
     timestamp: u32 = 0,
     boundary: RtpBoundary = .Ended,
