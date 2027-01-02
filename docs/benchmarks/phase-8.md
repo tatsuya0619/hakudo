@@ -39,3 +39,25 @@ The [Phase 3 procedure](../development.md#check-real-clients-and-the-load-genera
 Normal viewers had no duplicates, reordering or unexpected disconnects. In both the join and reconnect cases, the affected viewer skipped 166 packets while waiting for a complete keyframe and received all 3,625 packets from that keyframe onward. All five restricted viewers disconnected with `queue_timeout` in each restricted-read case. File descriptor counts returned to six in each case.
 
 In three separate recovery trials, the test started a new FFplay process after each planned disconnect, slow-read timeout and stalled-read timeout. All nine attempts decoded the expected remaining frames on the first try. The test initiated each reconnect.
+
+## Cost of including OpenSSL in the executable
+
+On 2027-01-02 JST we built two copies of the same relay at `283ddd8` with Blood 0.0.30. One copy had an extra command-line option that ran the [OpenSSL 3.5.9 context probe](../research/protected-access.md#build-probes) and exited. Normal startup skipped the probe. We alternated five release builds of each variant on each platform using `blood --frozen build --release` and added `--target aarch64-unknown-linux-musl` on Linux. File lengths were consistent across all five pairs.
+
+| Target | Local relay (bytes) | With static OpenSSL (bytes) | Increase (bytes) |
+| --- | ---: | ---: | ---: |
+| macOS arm64 | 452,373 | 5,048,293 | 4,595,920 |
+| Linux arm64 musl | 443,096 | 5,648,144 | 5,205,048 |
+
+On macOS, replacing the probe body with a C function returning 1 reduced the file to 452,421 bytes. The linker map for the real probe attributed about 3.56 MB of live symbols to `libcrypto` and 0.58 MB to `libssl`. Symbol sizes exclude some file contents such as link metadata and padding. Both macOS executables linked dynamically only to `libSystem`. Neither Linux executable had a dynamic section.
+
+### Resident memory with TLS inactive
+
+We ran ten pairs of fresh processes on the Mac mini (macOS 27.3.1), reversing the order in each successive pair. Each process used the default limits on loopback. We sampled the [server's resident set size](../../experiments/phase2/macos.py) after startup and again with one publisher and 100 viewers still connected after forwarding 30 synthetic 1,200-byte [RTP packets](../../experiments/phase3/wire.py) over plaintext TCP. Each viewer checked every packet. At each point we waited 80 ms, then took the median of three readings spaced 25 ms apart. The table shows the median across runs and the range of paired differences.
+
+| Sample point | Local relay (KiB) | With static OpenSSL (KiB) | Paired increase (KiB), median [range] |
+| --- | ---: | ---: | ---: |
+| Waiting for clients | 1,952 | 2,064 | 112 [112–128] |
+| After forwarding to 100 viewers | 3,184 | 3,296 | 112 [80–128] |
+
+These are snapshots with TLS inactive. They do not measure peak memory, the cost of establishing or maintaining encrypted connections, or the size of a complete RTSPS implementation.
