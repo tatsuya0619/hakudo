@@ -1,0 +1,67 @@
+namespace hakudo
+
+priv const GRANT_BYTES: u64 = 131072
+
+@derive(Copy, Eq)
+priv enum Role { Publish, View }
+
+priv struct Grant {
+    path_id: u64,
+    path: str,
+    role: Role,
+    identity: str,
+}
+
+priv fn parse_grant(line: str) -> Option<Grant> {
+    let fields = line.split_whitespace()
+    if fields.len() != 4 { return .None }
+    let .Some(path_id) = decimal(fields[0]) else { return .None }
+    if path_id == 0 || path_id > 2147483647 { return .None }
+    let path = stream_name(fields[1])
+    if path.is_empty() { return .None }
+    let role: Role = match fields[2] {
+        "publish" => .Publish,
+        "view" => .View,
+        _ => { return .None },
+    }
+    let identity: [u8] = fields[3]
+    if identity.len == 0 || identity.len > 64 { return .None }
+    for c in identity {
+        if !std.text.is_ascii_alnum(c) { return .None }
+    }
+    .Some(Grant { path_id, path, role, identity: fields[3].clone() })
+}
+
+priv fn parse_grants(text: str) -> Option<Vec<Grant>> {
+    if text.len() > GRANT_BYTES { return .None }
+    let grants = Vec.new<Grant>()
+    let data: [u8] = text
+    let at = 0u64
+    while at < data.len {
+        let start = at
+        let end = std.bytes.next_line(data, mut at)
+        if end < data.len && data[at - 1] != '\n' { return .None }
+        for c in data[start..end] {
+            if (c < 32 && c != '\t') || c == 127 { return .None }
+        }
+        let line = text[start..end].trim_view()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if grants.len() == 512 || !line.is_ascii() { return .None }
+        let .Some(row) = parse_grant(line) else { return .None }
+        for old in grants {
+            let same_path = old.path == row.path
+            if same_path != (old.path_id == row.path_id) { return .None }
+            if same_path && old.role == row.role && old.identity == row.identity { return .None }
+        }
+        grants.push(move row)
+    }
+    if grants.len() == 0 { return .None }
+    .Some(move grants)
+}
+
+priv fn grant_for(grants: Vec<Grant>, identity: str, path: str, role: Role) -> Option<u64> {
+    for row in grants {
+        if row.role == role && row.path == path && row.identity == identity { return .Some(row.path_id) }
+    }
+    .None
+}
