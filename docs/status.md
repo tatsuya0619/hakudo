@@ -4,13 +4,17 @@
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [verifies decoded video in both modes](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
+## Phase 9
+
+[Audio support](phases/09-audio.md) is in progress. Start with H.264 and an optional AAC track. Check Opus signaling, per-track timing, recovery, long-run synchronization and video-only playback.
+
 ## Phase 8
 
-The [Phase 8 implementation](phases/08-protected-access.md) is ready for review. One executable per OS and CPU includes OpenSSL 3.5.9. [ADR 0017](decisions/0017-protected-access.md) explains the choice. The default still accepts unauthenticated RTSP only on loopback. Set [all five access options](protected-access.md#start-the-relay) for RTSPS. A client needs a trusted certificate and a grant for the requested path and role. Restart the relay to change grants.
+The [Phase 8 implementation](phases/08-protected-access.md) was merged in [PR #6](https://github.com/tatsuya0619/hakudo/pull/6). One executable per OS and CPU includes OpenSSL 3.5.9. [ADR 0017](decisions/0017-protected-access.md) explains the choice. The default still accepts unauthenticated RTSP only on loopback. Set [all five access options](protected-access.md#start-the-relay) for RTSPS. A client needs a trusted certificate and a grant for the requested path and role. Restart the relay to change grants.
 
 Enable [stream health](relay.md#monitor-frame-progress) with `--health-ms`. The [verification record](benchmarks/phase-8.md) covers a stalled publisher alongside 99 active ones, authenticated playback, denied clients, connection limits and the effect of TLS on delivery. In [five pairs of 1,000-viewer trials](benchmarks/phase-8.md#results) on the Mac mini, both modes delivered every packet. With TLS, median peak RSS reached 71.41 MiB and pooled RTP p99 reached 16.37 ms, compared with 12.41 MiB and 12.88 ms on local RTSP. We set the process budget to 256 MiB for both. The [default budget](benchmarks/phase-8.md#admission-with-default-limits) can reject connections well before the configured socket limit.
 
-The [client probes](research/protected-access.md) use the pinned FFmpeg and FFplay builds. Tests on virtual interfaces do not establish performance on a physical LAN. Review these limits before starting Phase 9 audio work.
+The [client probes](research/protected-access.md) use the pinned FFmpeg and FFplay builds. Tests on virtual interfaces do not establish performance on a physical LAN.
 
 ## Blood upgrade
 

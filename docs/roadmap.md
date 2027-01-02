@@ -17,7 +17,7 @@ The order below is agreed. Each phase starts with its own plan and ends with a r
 | Phase | What changes | What to verify before moving on |
 | --- | --- | --- |
 | [8. LAN access, authentication and monitoring](phases/08-protected-access.md) | Keep plaintext loopback as the default. Use one executable with static OpenSSL for [mutual TLS and per-path grants](protected-access.md). Log frame progress by ID and generation. | Review the [evidence](benchmarks/phase-8.md) for authorization, playback, stalls, cleanup and TLS cost. Check the operating limits and revocation steps before moving on. |
-| 9. Audio | Relay audio alongside H.264. Start with AAC and evaluate Opus. Give each track its own RTP and RTCP state. | Test audio and video together on join, after loss and on reconnect. Measure synchronization and drift over a long run. Keep video-only playback working. |
+| [9. Audio](phases/09-audio.md) | Relay audio alongside H.264. Start with AAC and evaluate Opus. Give each track its own RTP and RTCP state. | Test audio and video together on join, after loss and on reconnect. Measure synchronization and drift over a long run. Keep video-only playback working. |
 | 10. RTSP pull and H.265 | Let Hakudo connect to an upstream RTSP source. Evaluate H.265 forwarding separately from the new source mode. | Test upstream loss and reconnect, then verify H.265 decoding and H.264 compatibility independently. Reassess scope and operating limits. |
 
 **Binary distribution remains on hold.** The owner decides separately whether to release v0.1.0 after reviewing platforms, practical use and [distribution requirements](release.md#decisions-before-distribution).
