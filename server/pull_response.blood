@@ -1,0 +1,68 @@
+namespace hakudo
+
+priv struct PullResponse {
+    status: u64,
+    cseq: u64,
+    content_length: u64 = 0,
+    timeout: u64 = 0,
+    sdp: bool = false,
+    session: str = "",
+    base: str = "",
+    location: str = "",
+    transport: Option<Channels> = .None,
+}
+
+priv fn parse_pull_response(header: [u8]) -> Option<PullResponse> {
+    if header.len < 4 || header.len > 16384 || !header[header.len - 4..].eq("\r\n\r\n") { return .None }
+    let at = 0u64
+    let line = control_line(header, mut at)?
+    let parts = line.splitn(" ", 3)
+    if parts.len() != 3 || parts[0] != "RTSP/1.0" || parts[1].len() != 3 { return .None }
+    let status = decimal(parts[1])?
+    if status < 100 || status > 599 { return .None }
+
+    let fields = Map.new<str, str>()
+    while at < header.len - 2 {
+        let field = control_line(header, mut at)?
+        let .Ok(pair) = try field.split_once(":") else { return .None }
+        if !rtsp_token(pair.before) { return .None }
+        let name = pair.before.ascii_lower_str()
+        match name {
+            "cseq" | "session" | "transport" | "content-length" | "content-type" | "content-base" | "content-location" => {
+                let value = pair.after.trim_view()
+                if value.is_empty() || fields.contains(name) { return .None }
+                fields.insert(move name, value.to_owned())
+            },
+            "transfer-encoding" | "content-encoding" => { return .None },
+            _ => {},
+        }
+    }
+    let cseq = decimal(fields.get_view("cseq")?)?
+    let reply = PullResponse { status, cseq }
+    if fields.get_view("content-length") is .Some(value) {
+        reply.content_length = decimal(value)?
+        if reply.content_length > 65536 { return .None }
+    }
+    if fields.get_view("content-type") is .Some(value) {
+        reply.sdp = value.eq_ignore_ascii_case("application/sdp")
+    }
+    reply.base = fields.get("content-base") ?? ""
+    reply.location = fields.get("content-location") ?? ""
+    if (try fields.get("session")) is .Ok(value) {
+        let items = value.splitn(";", 3)
+        reply.session = session_id(items[0])
+        if reply.session.is_empty() || reply.session.len() > 256 || items.len() > 2 { return .None }
+        if items.len() == 2 {
+            let .Ok(param) = try items[1].trim_view().split_once("=") else { return .None }
+            if !param.before.eq_ignore_ascii_case("timeout") { return .None }
+            reply.timeout = decimal(param.after)?
+            if reply.timeout == 0 || reply.timeout > std.u64.MAX / SECOND { return .None }
+        }
+    }
+    if fields.get_view("transport") is .Some(value) {
+        let pair = parse_transport(value, true)?
+        if pair.record { return .None }
+        reply.transport = .Some(Channels { rtp: pair.rtp, rtcp: pair.rtcp, peer_ssrc: pair.ssrc })
+    }
+    .Some(move reply)
+}
