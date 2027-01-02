@@ -14,6 +14,7 @@ from sync_markers import AUDIO, FPS, MAX_OFFSET_MS, VIDEO
 from wire import Client
 
 DURATION = 18
+REPLAY_FPS = 100
 
 
 def split(blocks):
@@ -46,10 +47,15 @@ def split(blocks):
 
 
 def send(source, packets):
+    start = time.monotonic()
+    pictures = 0
     for packet in packets:
         source.socket.sendall(packet)
         if packet[1] == 0 and packet[5] & 128:
-            time.sleep(0.01)
+            pictures += 1
+            remaining = start + pictures / REPLAY_FPS - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
 
 
 def decode(directory, source, packets, *, reconnect):
@@ -145,9 +151,11 @@ def trial(binary, directory):
         reconnect = decode(directory, source, last, reconnect=True)
         wait_for(directory, "idle")
     [publication] = entries(directory, "source_end")
-    viewers = [r for r in entries(directory, "closed") if r["state"] == "Stage.Playing"]
+    closed = entries(directory, "closed")
+    viewers = [r for r in closed if r["state"] == "Stage.Playing"]
     if len(viewers) != 2 or any(v["gen"] != publication["gen"] for v in viewers):
-        raise ValueError("expected two successive views of the same publication")
+        sessions = [(r["state"], r["gen"], r["reason"]) for r in closed]
+        raise ValueError(f"expected two successive views of the same publication, got {sessions}")
     if publication["missing"] != "1" or publication["audio_missing"] != "1":
         raise ValueError("expected exactly one ingress loss on each track")
     if viewers[1]["reason"] != "source_end" or any(int(v["skipped"]) or int(v["audio_skipped"]) for v in viewers):

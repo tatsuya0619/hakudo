@@ -3,7 +3,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import recovery
 from playback import playback_progress
 from sync_markers import analyze, summarize
 
@@ -38,6 +41,24 @@ class PlaybackTests(unittest.TestCase):
         line = "6.02 A-V: -0.023 fd=   0 aq=    2KB vq=   11KB"
         (directory / "ffplay.log").write_text(f"1.25 A-V:  0.001 fd= 0 aq= 1KB vq= 1KB\r{line} sq= 0B\r")
         self.assertEqual(playback_progress(directory), f"published=240 pictures, 375 AAC units, last player clock={line}")
+
+    def test_recovery_replay_does_not_accumulate_timer_delays(self):
+        elapsed = 0
+
+        def slow_timer(delay):
+            nonlocal elapsed
+            self.assertGreater(delay, 0)
+            elapsed += delay + 0.05
+
+        sent = []
+        source = SimpleNamespace(socket=SimpleNamespace(sendall=sent.append))
+        packets = [b"$\x00\x00\x02\x80\x00", b"$\x02\x00\x02\x80\xe1", b"$\x00\x00\x02\x80\xe0"] * 60
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=slow_timer)
+        with patch.object(recovery, "time", clock):
+            recovery.send(source, packets)
+        self.assertEqual(sent, packets)
+        self.assertGreaterEqual(elapsed, 0.6)
+        self.assertLessEqual(elapsed, 0.651)
 
     def test_join_and_shared_clock(self):
         result = analyze(self.fixture(), 8, 48000, False)

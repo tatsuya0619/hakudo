@@ -116,6 +116,12 @@ The [recovery test](../../experiments/phase9/recovery.py) captures 18 seconds of
 
 In [three trials](phase-9/loss.json), the relay recorded one missing packet per track and no viewer queue skips. Before the video loss, the decoder saw one gap of two AAC frame intervals at the expected position. It decoded video through that gap. The viewer received no pictures from the damaged GOP and no audio in its interior. Both tracks resumed at the 8 s IDR. We checked intact flash and tone pairs at 4, 5 and 9 s, excluding the lost tone and the recovery boundary. A second viewer joined the same publication at 11 s and decoded 180 pictures and 281 audio frames from the next IDR. All five interior pairs matched.
 
+### Replay timing on slow hosts
+
+The [hosted macOS recovery check](https://github.com/tatsuya0619/hakudo/actions/runs/53289885294/job/165031690341) took about 32 seconds and failed the two-viewer check. The original replay waited 10 ms after each picture. Adding a further 50 ms to each wait on the Mac mini reproduced the failure. The 60-frame interval from the damaged keyframe to the next intact one then exceeded the default three-second recovery deadline. The first viewer disconnected with `idr_timeout`. The hosted failure did not log the reason for each disconnect, so we cannot confirm it had the same cause.
+
+The replay now schedules each picture against the start of its segment at 100 pictures per second. Delayed wakeups no longer accumulate. The original three trials above used the older pacing. We repeated the complete test five times with the new schedule and added 0, 50, 100, 50 and 0 ms to each requested wait. All five decoded the expected sequence, including 180 pictures and 281 AAC frames after reconnecting. The [timing test](../../experiments/phase9/test_playback.py) simulates late wakeups without real sleeps. The server deadlines are unchanged.
+
 ## Video-only regression checks
 
 We kept the [existing client and load checks](../development.md#check-real-clients-and-the-load-generator-on-a-mac-mini) separate from the new AAC tests. They exercise the H.264 path. They do not establish audio performance at high viewer counts.
