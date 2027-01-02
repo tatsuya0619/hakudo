@@ -14,6 +14,7 @@ priv struct PullSpec {
     name: str,
     path_id: u64,
     endpoint: PullEndpoint,
+    clock: PlaybackClock,
 }
 
 priv fn valid_pull_path(path: [u8]) -> bool {
@@ -95,14 +96,19 @@ priv fn parse_pulls(text: str, l: Limits, listener: std.sys.Ipv4Addr) -> Option<
         if !line.is_ascii() || line.len() > PULL_URI_BYTES + NAME_BYTES + 128 { return .None }
         if specs.len() >= l.path_slots || specs.len() + 1 >= l.connections { return .None }
         let fields = line.split_whitespace()
-        if fields.len() != 2 { return .None }
+        let clock: PlaybackClock = match fields.len() {
+            2 => .Sender,
+            3 if fields[2] == "clock=sender" => .Sender,
+            3 if fields[2] == "clock=arrival" => .Arrival,
+            _ => { return .None },
+        }
         let name = stream_name(fields[0])
         if name.is_empty() { return .None }
         for old in specs { if old.name == name { return .None } }
         let path_id = pull_path_id(l, name)?
         let endpoint = pull_endpoint(fields[1])?
         if endpoint.ip == listener && endpoint.port == l.port { return .None }
-        specs.push(PullSpec { name, path_id, endpoint: move endpoint })
+        specs.push(PullSpec { name, path_id, endpoint: move endpoint, clock })
     }
     if specs.is_empty() { return .None }
     .Some(move specs)

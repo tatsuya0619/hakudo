@@ -1,6 +1,9 @@
 namespace hakudo
 
 @derive(Copy)
+priv enum PlaybackClock { Sender, Arrival }
+
+@derive(Copy)
 priv struct ClockSample {
     seconds: u32,
     fraction: u32,
@@ -13,10 +16,44 @@ priv fn seconds_between(a: ClockSample, b: ClockSample) -> i64 {
     (a.seconds.to_i64() - b.seconds.to_i64()).to_i32().to_i64()
 }
 
-priv fn observe_clock(mut input: RtpState, mut epoch: Option<ClockSample>, report: RtcpEvent, data: [u8], now: u64) {
+priv fn arrival_pts(sample: ClockSample, rate: u64, now: u64) -> u32 {
+    (sample.timestamp.to_u64() + rtp_ticks(now - sample.received, rate)).to_u32()
+}
+
+priv fn observe_arrival(mut src: Source, event: RtpEvent, audio: bool) {
+    // Classification records the original arrival even if memory pressure delayed admission.
+    let now = src.path.last_input
+    if audio {
+        if src.audio.input.mapping.is_some() { return }
+        let end = (event.timestamp.to_u64() + 1024 * src.audio.count).to_u32()
+        src.audio.input.mapping = .Some(ClockSample { seconds: 0, fraction: 0, timestamp: end, received: now })
+    } else {
+        if src.input.mapping.is_some() { return }
+        // Keep the most delayed presentation time until the first IDR or picture twelve.
+        let best = ClockSample { seconds: 0, fraction: 0, timestamp: event.timestamp, received: now }
+        if src.epoch is .Some(previous) {
+            let projected = arrival_pts(previous, VIDEO_RATE, now)
+            if (event.timestamp.to_i64() - projected.to_i64()).to_i32() >= 0 { best = previous }
+        }
+        src.epoch = .Some(best)
+        if !event.idr && src.frames < 12 { return }
+        src.input.mapping = .Some(best)
+    }
+    let .Some(video) = src.input.mapping else { return }
+    let .Some(sound) = src.audio.input.mapping else { return }
+    let .Some(offer) = audio_offer(src.path) else { return }
+    // Both mappings share a local epoch. Outgoing SRs still use wall time.
+    src.epoch = .Some(ClockSample { timestamp: arrival_pts(video, VIDEO_RATE, now), received: now, ..video })
+    src.input.mapping = src.epoch
+    src.audio.input.mapping = .Some(ClockSample { timestamp: arrival_pts(sound, offer.rate, now), received: now, ..sound })
+}
+
+priv fn observe_clock(mut input: RtpState, mut epoch: Option<ClockSample>, report: RtcpEvent, data: [u8],
+    now: u64, clock: PlaybackClock = .Sender) {
     input.ssrc = .Some(report.sender)
     input.lsr = report.lsr
     input.last_sr = now
+    if clock is .Arrival { return }
     let sample = ClockSample {
         seconds: std.bytes.load_u32_be(data, 8), fraction: std.bytes.load_u32_be(data, 12),
         timestamp: std.bytes.load_u32_be(data, 16), received: now,
@@ -39,8 +76,8 @@ priv fn report_received(mut src: Source, mut s: Session, kind: Block, data: [u8]
     let .Some(report) = rtcp_packet(data, upstream, remote, local) else { return "invalid_rtcp" }
     if report.bye { return "bye" }
     if report.sr {
-        if audio { observe_clock(mut src.audio.input, mut src.epoch, report, data, now) }
-        else { observe_clock(mut src.input, mut src.epoch, report, data, now) }
+        if audio { observe_clock(mut src.audio.input, mut src.epoch, report, data, now, src.clock) }
+        else { observe_clock(mut src.input, mut src.epoch, report, data, now, src.clock) }
     }
     if report.rr {
         pair.peer_ssrc = .Some(report.sender)

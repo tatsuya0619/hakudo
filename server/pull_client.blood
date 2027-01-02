@@ -82,7 +82,8 @@ priv fn pull_description(mut pull: Pull, head: PullResponse, body: [u8], token: 
     if !set_controls(mut pull.client, pull.spec.endpoint, head, offer) { return "pull_control" }
     let .Some(path) = publication(pull.spec.name, token, move offer.description) else { return "random" }
     path.path_id = pull.spec.path_id
-    src.path = move path
+    let clock: PlaybackClock = if audio_offer(path).is_some() { pull.spec.clock } else { .Sender }
+    src = Source { path: move path, clock }
     ""
 }
 

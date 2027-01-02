@@ -13,6 +13,7 @@ priv struct Source {
     input: RtpState = RtpState {},
     audio: AudioInput = AudioInput {},
     epoch: Option<ClockSample> = .None,
+    clock: PlaybackClock = .Sender,
     await_idr: bool = false,
     classified: Option<RtpEvent> = .None,
     duplicate: u64 = 0,
@@ -139,6 +140,9 @@ priv fn ingest(mut path: PathState, mut b: Budget, l: Limits, data: [u8], kind: 
             path.source.progress_at = now
             if event.idr { path.source.keys += 1 }
         }
+    }
+    if event.end && path.source.clock is .Arrival {
+        observe_arrival(mut path.source, event, audio)
     }
     let storage = frame_storage(path.frame) + frame_storage(path.audio)
     path.source.peak_cost = std.num.max(path.source.peak_cost, storage)
