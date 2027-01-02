@@ -173,3 +173,25 @@ test "SETUP rejects UDP, alternate destinations, invalid modes and channel overf
         assert req.status == 461 && req.cseq == "3"
     }
 }
+
+test "RTSPS absolute targets must use the configured origin, including the assigned port" {
+    let origin = "rtsps://192.168.10.4:8854"
+    let header = " RTSP/1.0\r\nCSeq: 9\r\n\r\n"
+    assert parse_request("OPTIONS *$header", origin).status == 200
+    let req = parse_request("DESCRIBE $origin/cam/a/$header", origin)
+    assert req.status == 200 && req.path == "/cam/a"
+    let .Ok(video) = parse_sdp(publisher_sdp_fixture()) else { assert false; return }
+    let reply = response(req, 200, Session { until: 0 },
+        Publication { name: "/cam/a", video: .Some(move video) },
+        Limits { origin: origin.clone() })
+    assert reply.contains("Content-Base: $origin/cam/a/\r\n")
+    for invalid in [
+        "/cam/a", "rtsp://192.168.10.4:8854/cam/a", "rtsp://127.0.0.1/cam/a",
+        "rtsps://192.168.10.4:8855/cam/a", "rtsps://192.168.10.4:88540/cam/a",
+        "rtsps://192.168.10.5:8854/cam/a", "rtsps://viewer@192.168.10.4:8854/cam/a",
+        "rtsps://192.168.10.4:8854/cam/a?query", "rtsps://192.168.10.4:8854/cam/a/../b",
+    ] {
+        assert parse_request("DESCRIBE $invalid$header", origin).status == 404
+    }
+    assert parse_request("DESCRIBE $origin/cam/a$header").status == 404
+}

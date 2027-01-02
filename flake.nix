@@ -33,6 +33,7 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           linux = pkgs.stdenv.hostPlatform.isLinux;
+          openssl = pkgs.openssl.override { static = true; };
         in
         {
           default = pkgs.mkShellNoCC {
@@ -41,14 +42,20 @@
               pkgs.go
               pkgs.python3
               pkgs.ffmpeg.bin
+              pkgs.openssl.bin
             ]
             ++ lib.optional linux pkgs.lld;
             shellHook = ''
               unset BLOOD_TOOLCHAIN BLOOD_STD_STORE
+              export HAKUDO_OPENSSL=${openssl.out}
+              export HAKUDO_OPENSSL_DEV=${openssl.dev}
             ''
             + lib.optionalString linux ''
               export BLOOD_CC=/usr/bin/clang
               export BLOOD_MUSL_SYSROOT=${pkgs.musl}
+              export HAKUDO_MUSL_DEV=${pkgs.musl.dev}
+              export HAKUDO_MUSL_OPENSSL=${pkgs.pkgsStatic.openssl.out}
+              export HAKUDO_MUSL_OPENSSL_DEV=${pkgs.pkgsStatic.openssl.dev}
             '';
           };
         }

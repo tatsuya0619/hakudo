@@ -47,6 +47,7 @@ jobs:
           ulimit -Sn 2048
           blood --version
           go version
+          openssl version
           python3 --version
           ffmpeg -version | sed -n '1p'
           ./scripts/check
@@ -59,14 +60,7 @@ jobs:
           python3 -B experiments/phase3/multistream.py "$RUNNER_TEMP/hakudo-playback-multiple" --binary server/hakudo \
             --references "$RUNNER_TEMP/hakudo-playback/result.json" "$RUNNER_TEMP/hakudo-playback-defaults/result.json"
 
-      - name: Build the static musl binary and test TCP relay and playback
-        if: runner.os == 'Linux'
+      - name: Verify H.264 playback with mutual TLS
         run: |
-          ulimit -Sn 2048
-          ./scripts/build-linux-static
-          binary="dist/linux-$(uname -m)-musl/hakudo"
-          python3 -B experiments/phase3/test_relay.py --binary "$binary"
-          python3 -B experiments/phase3/playback.py "$RUNNER_TEMP/hakudo-playback-static" --binary "$binary"
-          python3 -B experiments/phase3/playback.py "$RUNNER_TEMP/hakudo-playback-static-defaults" --binary "$binary" --ffmpeg-defaults
-          python3 -B experiments/phase3/multistream.py "$RUNNER_TEMP/hakudo-playback-static-multiple" --binary "$binary" \
-            --references "$RUNNER_TEMP/hakudo-playback-static/result.json" "$RUNNER_TEMP/hakudo-playback-static-defaults/result.json"
+          python3 -B experiments/phase8/playback.py "$RUNNER_TEMP/hakudo-playback-protected" --binary server/hakudo \
+            --reference "$RUNNER_TEMP/hakudo-playback-defaults/result.json"

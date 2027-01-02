@@ -12,10 +12,10 @@ priv fn reserve_peers(mut budget: Budget, mut l: Limits) -> bool {
 }
 
 priv fn serve(move l: Limits) -> u8
-    needs { std.sys.Net, std.sys.Signals, std.sys.Random, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.os.Libc }
+    needs { OpenSsl, std.sys.Fs, std.sys.Net, std.sys.Signals, std.sys.Random, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError } {
     let budget = Budget {}
-    if !reserve(mut budget, l, CONTROL_RESERVE, false) {
+    if !reserve(mut budget, l, startup_cost(l), false) {
         std.sys.Stdio.eprintln("hakudo: insufficient memory for startup")
         return 2
     }
@@ -29,12 +29,27 @@ priv fn serve(move l: Limits) -> u8
         std.sys.Stdio.eprintln("hakudo: connection slots exceed budget. Lower --max-connections or raise --process-bytes")
         return 2
     }
+    let protected = !l.access.listen.is_empty()
+    let address = if protected { l.access.listen.clone() } else { "127.0.0.1" }
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(address) else { return 2 }
+    let .Some(grants) = read_grants(l.access) else {
+        std.sys.Stdio.eprintln("hakudo: cannot load grants")
+        return 2
+    }
+    l.grants = move grants
+    let context: Option<TlsContext> = if protected { read_context(l.access, ip) } else { .None }
+    if protected && context.is_none() {
+        std.sys.Stdio.eprintln("hakudo: check the TLS certificate, listen IP, private key and client CA")
+        return 2
+    }
+    defer { if context is .Some(ctx) { OpenSsl.context_free(ctx) } }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { let _ = try std.sys.Signals.close(move signals) }
-    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(l.port), std.sys.ListenOptions { backlog: 128 })?
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(ip, l.port), std.sys.ListenOptions { backlog: 128 })?
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
     l.port = std.sys.Net.local_port(listener)?
+    if protected { l.origin = "rtsps://$address:${l.port}" }
     let poll = std.sys.Poll.open()?
     errdefer { let _ = try std.sys.Poll.close(mut poll) }
     let read = std.sys.Interest.of(.Readable)
@@ -45,13 +60,14 @@ priv fn serve(move l: Limits) -> u8
     assert peers.cap() == l.peer_slots
     let paths = Vec.with_capacity<PathState>(l.path_slots)
     assert paths.cap() == l.path_slots
-    let r = Relay { peers: move peers, paths: move paths, budget, poll }
+    let r = Relay { context, peers: move peers, paths: move paths, budget, poll }
     let startup = "event=ready port=${l.port} max=${l.connections} bytes=${budget.total} stream=${budget.stream}"
     startup.push(" process_limit=${l.process_bytes} stream_limit=${l.stream_bytes}")
     startup.push(" peer_size=${std.mem.size_of<Peer>()} slot_size=${std.mem.size_of<Option<Pending>>()}")
     startup.push(" packet_size=${std.mem.size_of<Packet>()} overhead=${packet_cost(0)}")
     startup.push(" peer_slots=${l.peer_slots} queue_slots=${l.queue_slots} frame_slots=${l.frame_slots}")
     startup.push(" path_slots=${l.path_slots} path_size=${std.mem.size_of<PathState>()} frame_reserve=${frame_reserve(l)} control_bytes=$CONTROL_BYTES")
+    if protected { startup.push(" transport=rtsps tls_peer=$TLS_PEER_BYTES tls_handshake=$TLS_HANDSHAKE_BYTES") }
     log_line(mut r.stats, startup)
     let result = try run_loop(mut r, l, listener, signals)
     finish(move r, l)
@@ -60,7 +76,7 @@ priv fn serve(move l: Limits) -> u8
 }
 
 pub fn main() -> u8 needs { std.sys.Net, std.sys.Signals, std.sys.Process, std.sys.Random,
-    std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Env, std.os.Libc } {
+    std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc } {
     std.sys.Process.ignore_sigpipe()
     let args = std.os.args()
     if args.len() == 1 && args[0] == "--help" {
@@ -71,7 +87,9 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Signals, std.sys.Process, std.s
         std.sys.Stdio.eprintln(usage())
         return 2
     }
-    try { serve(move l)? } catch { e => { std.sys.Stdio.eprintln("hakudo: $e"); 1 } }
+    provide { OpenSsl } {
+        try { serve(move l)? } catch { e => { std.sys.Stdio.eprintln("hakudo: $e"); 1 } }
+    }
 }
 
 test "connection slots must fit the remaining process budget before allocation" {

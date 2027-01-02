@@ -14,44 +14,12 @@ if sys.version_info < (3, 11):
 PY
 
 (
-    cd server
     export BLOOD_THREADS=2 BLOOD_NO_VERDICT_CACHE=1
-    blood --frozen check
-    blood --frozen lint
-    blood --frozen test --engine native --timeout 20
-    BLOOD_JOBS=1 BLOOD_TEST_TIMEOUT_MS=30000 blood --frozen test --tag roundtrip --engine vm --fuzz 512
-    blood --frozen build --release
-    ./hakudo --help
-    case "$(uname -s)" in
-        Darwin)
-            links=$(otool -L hakudo)
-            printf '%s\n' "$links"
-            printf '%s\n' "$links" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { exit 1 }'
-            ;;
-        Linux)
-            case "$(uname -m)" in
-                aarch64) loader=/lib/ld-linux-aarch64.so.1 ;;
-                x86_64) loader=/lib64/ld-linux-x86-64.so.2 ;;
-                *) echo "unsupported Linux architecture" >&2; exit 1 ;;
-            esac
-            links=$(LC_ALL=C readelf -lW -dW hakudo)
-            printf '%s\n' "$links" | awk -v loader="$loader" '
-                /\[Requesting program interpreter:/ {
-                    print
-                    interpreters++
-                    if (NF != 4 || $4 != loader "]") bad = 1
-                }
-                $2 == "(NEEDED)" {
-                    print
-                    if ($5 == "[libc.so.6]") libc = 1
-                    if (NF != 5 || $5 !~ /^\[lib((c|m)\.so\.6|pthread\.so\.0|dl\.so\.2|rt\.so\.1)\]$/) bad = 1
-                }
-                $2 == "(RPATH)" || $2 == "(RUNPATH)" { print; bad = 1 }
-                END { exit (bad || interpreters != 1 || !libc) }
-            ' || { echo "unexpected ELF interpreter or dependencies" >&2; exit 1; }
-            ;;
-        *) echo "unsupported OS" >&2; exit 1 ;;
-    esac
+    ./scripts/build --blood check
+    ./scripts/build --blood lint
+    ./scripts/build --blood test --engine native --timeout 20
+    BLOOD_JOBS=1 BLOOD_TEST_TIMEOUT_MS=30000 ./scripts/build --blood test --tag roundtrip --engine vm --fuzz 512
+    ./scripts/build
 )
 (
     cd experiments/phase2
@@ -64,6 +32,7 @@ do
     python3 -B experiments/phase2/report.py "$directory" > /dev/null
 done
 python3 -B -m unittest discover -s experiments/phase3 -v
+python3 -B -m unittest discover -s experiments/phase8 -v
 python3 -B -m unittest discover -s experiments/phase4 -v
 for phase in phase5 phase7
 do

@@ -25,9 +25,9 @@ priv fn parse_grant(line: str) -> Option<Grant> {
         _ => { return .None },
     }
     let identity: [u8] = fields[3]
-    if identity.len == 0 || identity.len > 64 { return .None }
+    if identity.len != 64 { return .None }
     for c in identity {
-        if !std.text.is_ascii_alnum(c) { return .None }
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return .None }
     }
     .Some(Grant { path_id, path, role, identity: fields[3].clone() })
 }
@@ -64,4 +64,17 @@ priv fn grant_for(grants: Vec<Grant>, identity: str, path: str, role: Role) -> O
         if row.role == role && row.path == path && row.identity == identity { return .Some(row.path_id) }
     }
     .None
+}
+
+priv fn authorized_path(l: Limits, p: Peer, req: Request) -> Option<u64> {
+    if l.access.listen.is_empty() || req.method == "OPTIONS" { return .Some(0) }
+    let role: Role = match req.method {
+        "ANNOUNCE" | "RECORD" => .Publish,
+        "DESCRIBE" | "PLAY" => .View,
+        "SETUP" if req.record && req.target is .PublisherTrack => .Publish,
+        "SETUP" if !req.record && req.target is .ViewerTrack => .View,
+        "GET_PARAMETER" | "TEARDOWN" if p.slot != UNBOUND => if is_source(p.session) { .Publish } else { .View },
+        _ => { return .None },
+    }
+    grant_for(l.grants, p.tls.identity, req.path, role)
 }
