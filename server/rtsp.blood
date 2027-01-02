@@ -1,10 +1,14 @@
 namespace hakudo
 
+@derive(Copy, Eq)
+priv enum Target { Aggregate, PublisherTrack, ViewerTrack }
+
 priv struct Request {
     status: u64 = 400,
     cseq: str = "",
     method: str = "",
     path: str = "",
+    target: Target = .Aggregate,
     session: str = "",
     content_length: u64 = 0,
     record: bool = false,
@@ -36,7 +40,24 @@ priv fn rtsp_token(value: [u8]) -> bool {
     true
 }
 
-priv fn request_path(uri: str) -> str {
+priv fn stream_name(path: view str) -> str {
+    let .Ok(name) = try path.strip_prefix("/") else { return "" }
+    if name.is_empty() || name.len() > 128 { return "" }
+    let bytes: [u8] = name
+    let start = 0u64
+    for i in 0u64..(name.len() + 1) {
+        if i == name.len() || bytes[i] == '/' {
+            let part: view str = name[start..i]
+            if part.is_empty() || part == "." || part == ".." { return "" }
+            start = i + 1
+        } else if !std.text.is_ascii_alnum(bytes[i]) && std.bytes.find_byte_opt("._-", bytes[i]).is_none() {
+            return ""
+        }
+    }
+    path.to_owned()
+}
+
+priv fn request_path(uri: str, mut target: Target) -> str {
     if uri == "*" { return "*" }
     let path: view str = uri
     if uri.starts_with("rtsp://") {
@@ -49,9 +70,16 @@ priv fn request_path(uri: str) -> str {
         }
         path = uri[slash..]
     }
-    if path == "/live/" || path == "/live" { return "/live" }
-    if path == "/live/streamid=0" || path == "/live/trackID=0" { return path.to_owned() }
-    ""
+    if (try path.strip_suffix("/streamid=0")) is .Ok(name) {
+        target = .PublisherTrack
+        return stream_name(name)
+    }
+    if (try path.strip_suffix("/trackID=0")) is .Ok(name) {
+        target = .ViewerTrack
+        return stream_name(name)
+    }
+    if (try path.strip_suffix("/")) is .Ok(name) { return stream_name(name) }
+    stream_name(path)
 }
 
 priv fn session_id(value: str) -> str {
@@ -77,8 +105,9 @@ priv fn request_status(line: str, fields: Map<str, str>, mut req: Request) -> u6
     if !parts[2].starts_with("RTSP/") { return 400 }
     if parts[2] != "RTSP/1.0" { return 505 }
     req.method = parts[0].clone()
-    req.path = request_path(parts[1])
+    req.path = request_path(parts[1], mut req.target)
     if req.path.is_empty() || (req.path == "*" && req.method != "OPTIONS") { return 404 }
+    if !(req.target is .Aggregate) && req.method != "SETUP" { return 404 }
     if fields.get_view("session") is .Some(value) {
         req.session = session_id(value)
         if req.session.is_empty() { return 400 }

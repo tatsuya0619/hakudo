@@ -20,6 +20,7 @@ priv struct Session {
 }
 
 priv struct Publication {
+    name: str = "",
     owner: u64 = 0,
     live: bool = false,
     ssrc: u32 = 0,
@@ -52,12 +53,12 @@ priv fn status_text(status: u64) -> str {
     }
 }
 
-priv fn session_setup(mut s: Session, req: Request, pub_id: u64) -> u64 needs { std.sys.Random } {
+priv fn session_setup(mut s: Session, req: Request) -> u64 needs { std.sys.Random } {
     let record = s.stage is .Announced
     if !record && !(s.stage is .Described) { return 455 }
     if record != req.record { return 461 }
-    if req.path != (if record { "/live/streamid=0" } else { "/live/trackID=0" }) { return 404 }
-    if s.generation != pub_id { return 454 }
+    let target: Target = if record { .PublisherTrack } else { .ViewerTrack }
+    if req.target != target { return 404 }
     let .Ok(nonce) = try std.sys.Random.bytes(16) else { return 503 }
     s.id = std.enc.hex_str(nonce)
     s.stage = if record { .RecordSetup } else { .PlaySetup }
@@ -84,9 +85,12 @@ priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Req
     if s.cseq is .Some(last) && n <= last { return 400 }
     s.cseq = .Some(n)
     if !req.session.is_empty() && req.session != s.id { return 454 }
+    if !(s.stage is .Idle) {
+        if stream.owner == 0 || stream.owner != s.generation { return 454 }
+        if req.path != "*" && req.path != stream.name { return 404 }
+    }
     if req.method == "OPTIONS" { return 200 }
-    if req.method == "SETUP" { return session_setup(mut s, req, stream.owner) }
-    if req.path != "/live" { return 404 }
+    if req.method == "SETUP" { return session_setup(mut s, req) }
     if req.method == "ANNOUNCE" {
         if !(s.stage is .Idle) || stream.owner != 0 { return 455 }
         let video = match parse_sdp(body) {
@@ -98,20 +102,20 @@ priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Req
         }
         let .Ok(random) = try std.sys.Random.bytes(4) else { return 503 }
         let ssrc = std.bytes.load_u32_be(random, 0)
-        stream = Publication { owner: token, video: .Some(move video), ssrc }
+        stream = Publication { name: req.path.clone(), owner: token, video: .Some(move video), ssrc }
         s.generation = token
         s.stage = .Announced
         return 200
     }
     if req.method == "DESCRIBE" {
         if !(s.stage is .Idle | .Described) { return 455 }
-        if !stream.live { return 404 }
+        if !stream.live || req.path != stream.name { return 404 }
         s.generation = stream.owner
         s.stage = .Described
         return 200
     }
     if s.id.is_empty() { return 455 }
-    if req.session != s.id || stream.owner != s.generation { return 454 }
+    if req.session != s.id { return 454 }
     match req.method {
         "GET_PARAMETER" | "TEARDOWN" => 200,
         "RECORD" if s.stage is .RecordSetup => {
@@ -143,7 +147,7 @@ priv fn response(req: Request, status: u64, s: Session, stream: Publication, l: 
             "OPTIONS" => reply.push("Public: OPTIONS, ANNOUNCE, DESCRIBE, SETUP, RECORD, PLAY, GET_PARAMETER, TEARDOWN\r\n"),
             "DESCRIBE" => {
                 if stream.video is .Some(video) {
-                    reply.push("Content-Base: rtsp://127.0.0.1:${l.port}/live/\r\nContent-Type: application/sdp\r\n")
+                    reply.push("Content-Base: rtsp://127.0.0.1:${l.port}${stream.name}/\r\nContent-Type: application/sdp\r\n")
                     reply.push("Content-Length: ${video.text.len()}\r\n\r\n")
                     reply.push(video.text)
                     return reply
