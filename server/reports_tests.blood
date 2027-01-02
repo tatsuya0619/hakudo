@@ -3,7 +3,7 @@ namespace hakudo
 test "paired RTP clocks cross NTP era and RTP wrap without using the relative arrival time" {
     let epoch = ClockSample { seconds: 0xffffffff, fraction: 0xc0000000, timestamp: 7, received: SECOND }
     let later = ClockSample { seconds: 0, fraction: 0x40000000, timestamp: 5, received: 1800 * MS }
-    let sent = Sent { packets: 1, first_pts: 42, first_rtp_at: SECOND }
+    let sent = Sent { packets: 1, anchor_pts: 42, anchor_at: SECOND }
     for rate in [44_100u64, 48_000, VIDEO_RATE] {
         let at = 2 * SECOND
         assert sender_timestamp(sent, rate, .Some(epoch), .Some(later), at) == (5 + rate / 2).to_u32()
@@ -51,44 +51,195 @@ test "audio cannot reset or finish an IDR recovery" {
         assert q.in_frame == !marker
     }
     assert q.video.packets == 0 && q.audio.packets == 2 && q.audio.octets == 10
-    assert q.audio.first_pts == 450 && q.audio.first_rtp_at == 4
+    assert q.audio.anchor_pts == 450 && q.audio.anchor_at == 4
     assert q.resumes == 0 && q.resume_at == 1
     close_queue(move q, mut b, 5)
     assert b.total == 0 && b.stream == 0 && b.refs == 0
 }
 
+priv fn report_session() -> Session {
+    Session { stage: .Playing, until: 0, video: .Some(Channels { rtp: 0, rtcp: 1 }),
+        audio: .Some(Channels { rtp: 2, rtcp: 3 }) }
+}
+
+priv fn report_source() -> Source {
+    let offer = publisher_sdp_fixture()
+    offer.push(publisher_audio_fixture())
+    let .Ok(desc) = parse_sdp(offer) else { assert false; return Source {} }
+    Source { path: Publication { sdp: .Some(move desc) } }
+}
+
+priv fn expect_pair(mut q: Queue, mut b: Budget, now: u64, video: u32, audio: u32) {
+    for expected in [video, audio] {
+        if q.slots[q.head] is .Some(item) {
+            item.packet.body.with { data =>
+                assert std.bytes.load_u32_be(data, 16) == expected
+            }
+        } else { assert false }
+        pop_queue(mut q, mut b, now)
+    }
+}
+
 test "the first paired reports supersede a deferred single-track time estimate" {
+    check_deferred_reports(false, false)
+    check_deferred_reports(true, false)
+    check_deferred_reports(true, true)
+}
+
+priv fn check_deferred_reports(pull: bool, prior_audio: bool) {
     provide { std.sys.Clock.Test } {
-        let offer = publisher_sdp_fixture()
-        offer.push(publisher_audio_fixture())
-        let .Ok(desc) = parse_sdp(offer) else { assert false; return }
         let l = Limits { packets: 1 }
         let b = Budget {}
-        let s = Session { stage: .Playing, until: 0, video: .Some(Channels { rtp: 0, rtcp: 1 }),
-            audio: .Some(Channels { rtp: 2, rtcp: 3 }) }
-        let src = Source { path: Publication { sdp: .Some(move desc) } }
+        let s = report_session()
+        let src = report_source()
         let q = new_queue(l)
-        q.video.packets = 1
-        assert send_report(mut s, mut q, mut src, mut b, l, SECOND).is_empty()
+        q.video = Sent { packets: 1, anchor_pts: 500, anchor_at: SECOND }
+        assert send_report(mut s, mut q, mut src, mut b, l, SECOND, pull).is_empty()
         assert q.count == 1 && !s.mapped
         pop_queue(mut q, mut b, SECOND)
 
+        if prior_audio {
+            q.audio = Sent { packets: 1, anchor_pts: 2300, anchor_at: SECOND }
+            assert send_report(mut s, mut q, mut src, mut b, l, SECOND, pull).is_empty()
+            assert q.count == 1 && !s.mapped
+            pop_queue(mut q, mut b, SECOND)
+        }
         let epoch = ClockSample { seconds: 100, fraction: 0, timestamp: 1000, received: SECOND }
         src.epoch = .Some(epoch)
         src.input.mapping = .Some(epoch)
         src.audio.input.mapping = .Some(ClockSample { timestamp: 2000, ..epoch })
+        let now = SECOND + 10 * MS
+        let video = if pull { 1400u32 } else { 1900u32 }
+        let audio = if prior_audio { 2826u32 } else if pull { 2262u32 } else { 2528u32 }
         for channel in [1u8, 3] {
-            assert send_report(mut s, mut q, mut src, mut b, l, SECOND).is_empty()
+            if channel == 3 { now += MS }
+            assert send_report(mut s, mut q, mut src, mut b, l, now, pull).is_empty()
             if q.slots[q.head] is .Some(item) {
                 assert item.channel == channel
                 item.packet.body.with { data =>
-                    assert std.bytes.load_u32_be(data, 16) == (if channel == 1 { 1000u32 } else { 2000u32 })
+                    assert std.bytes.load_u32_be(data, 16) == (if channel == 1 { video } else { audio })
                 }
             } else { assert false }
             assert s.mapped == (channel == 3)
-            pop_queue(mut q, mut b, SECOND)
+            pop_queue(mut q, mut b, now)
         }
-        close_queue(move q, mut b, SECOND)
+        assert s.report_at == now + (if prior_audio { 500 * MS } else { l.report_ns })
+        close_queue(move q, mut b, now)
         assert b.total == 0 && b.refs == 0
+    }
+}
+
+priv fn pull_report_pts(mut sent: Sent, rate: u64, epoch: ClockSample, sample: ClockSample, now: u64) -> u32 {
+    let input = RtpState { mapping: .Some(sample) }
+    let time = ReportTime { now, wall: now, epoch: .Some(epoch), upstream: false, prime: false,
+        stabilize: true, next: now + MS }
+    let .Some(data) = track_report(mut input, mut sent, 1, rate, mut time)
+        else { assert false; return 0 }
+    std.bytes.load_u32_be(data, 16)
+}
+
+test "pull reports follow signed corrections across NTP and RTP wrap and still advance at 1 ms" {
+    let sent = Sent { packets: 1 }
+    let start = (0x1_0000_0000u64 - 48_050).to_u32()
+    let epoch = ClockSample { seconds: 0xffffffff, fraction: 1, timestamp: start, received: SECOND }
+    assert pull_report_pts(mut sent, 48_000, epoch, epoch, SECOND) == start
+    let ahead = ClockSample { seconds: 0, timestamp: 150, ..epoch }
+    assert pull_report_pts(mut sent, 48_000, epoch, ahead, 2 * SECOND) == 46
+    let behind = ClockSample { seconds: 1, timestamp: 47_750, ..epoch }
+    assert pull_report_pts(mut sent, 48_000, epoch, behind, 2 * SECOND + MS) == 94
+    assert pull_report_pts(mut sent, 48_000, epoch, behind, 3 * SECOND) == 47_950
+    let late = Sent { packets: 1 }
+    assert pull_report_pts(mut late, 48_000, epoch, behind, 3 * SECOND) == 47_750
+}
+
+test "a rejected pull clock jump cannot accumulate rounding error at 44.1 kHz" {
+    let sent = Sent { packets: 1 }
+    let epoch = ClockSample { seconds: 10, fraction: 0, timestamp: 500, received: SECOND }
+    assert pull_report_pts(mut sent, 44_100, epoch, epoch, SECOND) == 500
+    let jumped = ClockSample { seconds: 11, timestamp: 64_600, ..epoch }
+    for ms in 1u64..101 {
+        let ts = pull_report_pts(mut sent, 44_100, epoch, jumped, SECOND + ms * MS)
+        assert ts == (500 + ms * 441 / 10).to_u32()
+    }
+}
+
+test "one millisecond reports share one correction budget without losing fractional ticks" {
+    let sent = Sent { packets: 1 }
+    let epoch = ClockSample { seconds: 10, fraction: 0, timestamp: 500, received: SECOND }
+    assert pull_report_pts(mut sent, 44_100, epoch, epoch, SECOND) == 500
+    let ahead = ClockSample { seconds: 11, timestamp: 45_000, ..epoch }
+    for ms in 1u64..1001 {
+        let ts = pull_report_pts(mut sent, 44_100, epoch, ahead, SECOND + ms * MS)
+        let elapsed = ms * 441 / 10
+        assert ts == (500 + elapsed + elapsed / 250).to_u32()
+    }
+}
+
+test "a common clock shift cancels and 50 ppm audio drift settles between 60 second reports" {
+    provide { std.sys.Clock.Test } {
+        let l = Limits { packets: 2, report_ns: 60 * SECOND }
+        let b = Budget {}
+        let s = report_session()
+        let epoch = ClockSample { seconds: 10, fraction: 0, timestamp: 0, received: SECOND }
+        let src = report_source()
+        src.epoch = .Some(epoch)
+        let q = new_queue(l)
+        q.video.packets = 1
+        q.audio.packets = 1
+        let now = SECOND
+        for ms in [0u64, 60_000, 60_500, 120_500] {
+            assert now == SECOND + ms * MS
+            let shift = if ms == 0 { 0u32 } else { 90u32 }
+            let drift = if ms == 0 { 0u32 } else { 144u32 }
+            src.input.mapping = .Some(ClockSample { timestamp: shift * 90, ..epoch })
+            src.audio.input.mapping = .Some(ClockSample { timestamp: shift * 48 + drift, ..epoch })
+            assert send_report(mut s, mut q, mut src, mut b, l, now, true).is_empty()
+            let correction = if ms == 60_000 { 96u32 } else { drift }
+            expect_pair(mut q, mut b, now, (ms * 90).to_u32(), (ms * 48).to_u32() + correction)
+            now = s.report_at
+        }
+        assert now == SECOND + 180_500 * MS
+        close_queue(move q, mut b, now)
+        assert b.total == 0 && b.refs == 0
+    }
+}
+
+test "a 100 ms fallback error converges through a later 452 ms outlier" {
+    provide { std.sys.Clock.Test } {
+        let l = Limits { packets: 2 }
+        let b = Budget {}
+        let s = report_session()
+        let src = report_source()
+        let q = new_queue(l)
+        q.video = Sent { packets: 1, anchor_at: SECOND }
+        q.audio = Sent { packets: 1, anchor_at: SECOND }
+        assert send_report(mut s, mut q, mut src, mut b, l, SECOND, true).is_empty()
+        expect_pair(mut q, mut b, SECOND, 0, 0)
+
+        let epoch = ClockSample { seconds: 10, fraction: 0, timestamp: 0, received: SECOND }
+        src.epoch = .Some(epoch)
+        src.input.mapping = .Some(epoch)
+        for n in 1u32..51 {
+            let now = SECOND + n.to_u64() * 500 * MS
+            let jump = if n >= 4 && n < 7 { 21_714u32 } else { 0u32 }
+            src.audio.input.mapping = .Some(ClockSample { seconds: 10 + n, timestamp: 48_000 * n + 4800 + jump, ..epoch })
+            assert send_report(mut s, mut q, mut src, mut b, l, now, true).is_empty()
+            expect_pair(mut q, mut b, now, n * 45_000, n * (24_000 + 96))
+            assert s.report_at == now + (if n == 50 { l.report_ns } else { 500 * MS })
+        }
+        close_queue(move q, mut b, s.report_at)
+        assert b.total == 0 && b.refs == 0
+    }
+}
+
+test "the signed half-range cannot bypass either audio correction limit" {
+    let epoch = ClockSample { seconds: 10, fraction: 0, timestamp: 0, received: SECOND }
+    let input = RtpState { mapping: .Some(ClockSample { timestamp: 0x8000_0000, ..epoch }) }
+    for first_pair in [false, true] {
+        let sent = Sent { packets: 1, anchor_at: SECOND, reported: true }
+        let time = ReportTime { now: 2 * SECOND, wall: 2 * SECOND, epoch: .Some(epoch),
+            upstream: false, prime: first_pair, stabilize: true, next: 12 * SECOND }
+        let .Some(data) = track_report(mut input, mut sent, 1, 48_000, mut time) else { assert false; return }
+        assert std.bytes.load_u32_be(data, 16) == (if first_pair { 47_904u32 } else { 48_000u32 })
     }
 }

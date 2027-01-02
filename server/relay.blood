@@ -334,7 +334,7 @@ priv fn write_path(mut p: Peer, mut path: PathState, mut poll: std.sys.Poller, m
     let due = p.session.report_at != 0 && now >= p.session.report_at
     if p.reason.is_empty() && !queued && due && (!p.retry_media || prime) {
         now = std.sys.Clock.now()
-        let reason = send_report(mut p.session, mut p.q, mut path.source, mut b, l, now)
+        let reason = send_report(mut p.session, mut p.q, mut path.source, mut b, l, now, p.slot < l.pull_count)
         if !reason.is_empty() { terminate(mut p, reason) }
     }
     let empty = p.q.count == 0

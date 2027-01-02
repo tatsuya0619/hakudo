@@ -21,6 +21,7 @@ priv struct Session {
     report_at: u64 = 0,
     report_tail: ReportTail = .None,
     mapped: bool = false,
+    audio_remaining: i32 = 0,
     wait_at: u64 = 0,
     wait_after: u64 = 0,
     recovering: bool = false,

@@ -59,18 +59,64 @@ priv fn sender_timestamp(sent: Sent, rate: u64, epoch: Option<ClockSample>, mapp
         let elapsed = rtp_ticks(now - origin.received, rate)
         return (sample.timestamp.to_i64() + adjustment + elapsed.to_i64()).to_u32()
     }
-    (sent.first_pts.to_u64() + rtp_ticks(now - sent.first_rtp_at, rate)).to_u32()
+    (sent.anchor_pts.to_u64() + rtp_ticks(now - sent.anchor_at, rate)).to_u32()
 }
 
-priv fn track_report(mut input: RtpState, sent: Sent, upstream: bool, ssrc: u32, rate: u64,
-    epoch: Option<ClockSample>, wall: u64, now: u64, prime: bool) -> Option<std.bytes.Bytes> {
-    if upstream {
-        if input.last_sr == 0 { return .None }
-        return .Some(rtcp_rr(ssrc, mut input, input.lsr, now - input.last_sr))
+priv struct ReportTime {
+    now: u64,
+    wall: u64,
+    epoch: Option<ClockSample>,
+    upstream: bool,
+    prime: bool,
+    stabilize: bool,
+    next: u64,
+    video_shift: i64 = 0,
+    audio_remaining: i32 = 0,
+}
+
+priv fn pull_timestamp(sent: Sent, rate: u64, raw: u32, mut time: ReportTime) -> u32 {
+    let target = (raw.to_i64() - time.video_shift * rate.to_i64() / VIDEO_RATE.to_i64()).to_u32()
+    if !sent.reported { return target }
+    // Subtract projections on one clock so fractional ticks survive repeated reports.
+    let origin = if time.epoch is .Some(start) { std.num.min(start.received, sent.anchor_at) } else { 0u64 }
+    let prev = rtp_ticks(sent.anchor_at - origin, rate)
+    let current = rtp_ticks(time.now - origin, rate)
+    let expected = (sent.anchor_pts.to_u64() + current - prev).to_u32()
+    if time.epoch.is_none() { return expected }
+    let error = (target.to_i64() - expected.to_i64()).to_i32().to_i64()
+    if rate == VIDEO_RATE {
+        time.video_shift = error
+        return expected
     }
-    if !prime && sent.packets == 0 { return .None }
-    let ts = sender_timestamp(sent, rate, epoch, input.mapping, now)
-    .Some(rtcp_sr(ssrc, wall, ts, sent.packets, sent.octets))
+    // Compare with the last accepted target, even while correcting a first-write estimate.
+    let change = (error - time.audio_remaining.to_i64()).to_i32().to_i64()
+    if !time.prime && change.abs() > rtp_ticks(80 * MS, rate).to_i64() {
+        error = time.audio_remaining.to_i64()
+    }
+    // Allow 4 ms per second, capped at 2 ms per report.
+    let limit = std.num.min(rtp_ticks(2 * MS, rate), current / 250 - prev / 250).to_i64()
+    let step = std.num.clamp(error, -limit, limit)
+    time.audio_remaining = (error - step).to_i32()
+    if time.audio_remaining.to_i64().abs() > 1 { time.next = std.num.min(time.next, time.now + 500 * MS) }
+    (expected.to_i64() + step).to_u32()
+}
+
+priv fn track_report(mut input: RtpState, mut sent: Sent, ssrc: u32, rate: u64,
+    mut time: ReportTime, continuation: bool = false) -> Option<std.bytes.Bytes> {
+    if time.upstream {
+        if continuation || input.last_sr == 0 { return .None }
+        return .Some(rtcp_rr(ssrc, mut input, input.lsr, time.now - input.last_sr))
+    }
+    if !time.prime && sent.packets == 0 { return .None }
+    let ts = sender_timestamp(sent, rate, time.epoch, input.mapping, time.now)
+    if time.stabilize { ts = pull_timestamp(sent, rate, ts, mut time) }
+    if continuation { return .None }
+    if time.stabilize {
+        sent.anchor_pts = ts
+        sent.anchor_at = time.now
+        sent.reported = true
+    }
+    .Some(rtcp_sr(ssrc, time.wall, ts, sent.packets, sent.octets))
 }
 
 priv fn queue_report(mut q: Queue, mut b: Budget, l: Limits, data: [u8], channel: u8, now: u64) -> str {
@@ -87,17 +133,19 @@ priv fn paired_clocks(s: Session, src: Source) -> bool {
 @derive(Copy)
 priv enum ReportTail { None, Periodic, Initial }
 
-priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget, l: Limits, now: u64) -> str
+priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget, l: Limits, now: u64, pull: bool = false) -> str
     needs { std.sys.Clock } {
     let upstream = s.stage is .Recording
     let paired = !upstream && paired_clocks(s, src)
     let prime = paired && !s.mapped
-    let epoch: Option<ClockSample> = if paired { src.epoch } else { .None }
-    let wall = std.sys.Clock.wall().ns.to_u64()
-    s.report_at = now + l.report_ns
+    let time = ReportTime {
+        now, wall: std.sys.Clock.wall().ns.to_u64(), next: now + l.report_ns,
+        upstream, prime, stabilize: pull && !upstream && s.video.is_some() && s.audio.is_some(),
+        epoch: if paired { src.epoch } else { .None }, audio_remaining: s.audio_remaining,
+    }
     let continuation = if prime { s.report_tail is .Initial } else { s.report_tail is .Periodic }
-    if !continuation && s.video is .Some(pair) {
-        if track_report(mut src.input, q.video, upstream, src.path.ssrc, VIDEO_RATE, epoch, wall, now, prime) is .Some(data) {
+    if s.video is .Some(pair) {
+        if track_report(mut src.input, mut q.video, src.path.ssrc, VIDEO_RATE, mut time, continuation) is .Some(data) {
             let reason = queue_report(mut q, mut b, l, data.view_of(), pair.rtcp, now)
             if !reason.is_empty() { return reason }
         }
@@ -109,12 +157,13 @@ priv fn send_report(mut s: Session, mut q: Queue, mut src: Source, mut b: Budget
             return ""
         }
         s.report_tail = .None
-        if track_report(mut src.audio.input, q.audio, upstream, src.path.audio_ssrc,
-            audio.rate, epoch, wall, now, prime) is .Some(data) {
+        if track_report(mut src.audio.input, mut q.audio, src.path.audio_ssrc, audio.rate, mut time) is .Some(data) {
             let reason = queue_report(mut q, mut b, l, data.view_of(), pair.rtcp, now)
             if !reason.is_empty() { return reason }
         }
     }
+    if time.stabilize { s.audio_remaining = time.audio_remaining }
+    s.report_at = time.next
     if prime { s.mapped = true }
     ""
 }

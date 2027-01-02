@@ -62,14 +62,15 @@ priv linear struct Pending {
 priv struct Sent {
     packets: u64 = 0,
     octets: u64 = 0,
-    first_pts: u32 = 0,
-    first_rtp_at: u64 = 0,
+    anchor_pts: u32 = 0,
+    reported: bool = false,
+    anchor_at: u64 = 0,
 }
 
 priv fn sent_packet(mut sent: Sent, packet: Packet, now: u64) {
-    if sent.packets == 0 {
-        sent.first_pts = packet.pts
-        sent.first_rtp_at = now
+    if sent.packets == 0 && !sent.reported {
+        sent.anchor_pts = packet.pts
+        sent.anchor_at = now
     }
     sent.packets += 1
     sent.octets += packet.octets.to_u64()
