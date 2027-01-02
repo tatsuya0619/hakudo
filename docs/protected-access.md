@@ -2,7 +2,9 @@
 
 [Security policy](../SECURITY.md) · [Relay limits](relay.md) · [Recovery](recovery.md) · [Design](decisions/0017-protected-access.md) · [Test results](benchmarks/phase-8.md)
 
-Use a controlled network and synthetic H.264 video. One Hakudo process opens one TCP listener. The [default](../README.md#watch-a-test-stream) accepts unauthenticated RTSP on `127.0.0.1`. With all five access options, the same executable requires TLS and a client certificate on every connection. RTSP requests, video and RTCP reports travel inside that connection.
+Use a controlled network and synthetic H.264 video. One Hakudo process opens one TCP listener. The [default](../README.md#watch-a-test-stream) accepts unauthenticated RTSP on `127.0.0.1`. With all five access options, the same executable requires TLS and a client certificate on every incoming connection. RTSP requests, media and RTCP reports travel inside that connection.
+
+If you [pull a stream](rtsp-pull.md), grant at least one viewer access to its local path. The outgoing connection to the source uses plaintext RTSP even with a protected listener. Use only loopback or an isolated private network for that connection.
 
 For a quick test on one machine, run the following at the repository root in the [Nix shell](development.md#set-up-the-development-environment-with-nix). This compares 180 frames from an authenticated FFplay viewer with a direct decode. It needs no display.
 

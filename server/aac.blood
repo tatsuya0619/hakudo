@@ -11,9 +11,9 @@ priv fn aac_config(audio: AudioSdp) -> str {
 
 priv const AAC_REQUIRED_FIELDS: u8 = 31
 
-priv fn aac_parameters(fmtp: str, config: str) -> bool {
-    let parameters = fmtp.splitn(";", 7)
-    if parameters.len() < 5 || parameters.len() > 6 { return false }
+priv fn aac_parameters(fmtp: str, config: str, pull: bool) -> bool {
+    let parameters = fmtp.splitn(";", 8)
+    if parameters.len() < 5 || parameters.len() > 7 { return false }
     // FFmpeg appends a sync extension explicitly disabling SBR.
     let extended = "${config}56E500"
     let seen = 0u8
@@ -26,6 +26,7 @@ priv fn aac_parameters(fmtp: str, config: str) -> bool {
             "indexdeltalength" if pair.after == "3" => 8u8,
             "config" if pair.after == config || pair.after.eq_ignore_ascii_case(extended) => 16u8,
             "profile-level-id" if pair.after == "1" => 32u8,
+            "streamtype" if pull && pair.after == "5" => 64u8,
             _ => { return false },
         }
         if seen & flag != 0 { return false }
@@ -34,8 +35,8 @@ priv fn aac_parameters(fmtp: str, config: str) -> bool {
     seen & AAC_REQUIRED_FIELDS == AAC_REQUIRED_FIELDS
 }
 
-priv fn audio_description(media: SdpMedia) -> Option<AudioSdp> {
-    if !media.control { return .None }
+priv fn audio_description(media: SdpMedia, pull: bool) -> Option<AudioSdp> {
+    if media.control.is_empty() { return .None }
     let .Ok(codec) = try media.mapping.split_once("/") else { return .None }
     if !codec.before.eq_ignore_ascii_case("MPEG4-GENERIC") { return .None }
     let .Ok(format) = try codec.after.split_once("/") else { return .None }
@@ -50,7 +51,7 @@ priv fn audio_description(media: SdpMedia) -> Option<AudioSdp> {
         _ => { return .None },
     }
     let audio = AudioSdp { track: media.track, payload_type: media.payload_type, rate, channels }
-    if !aac_parameters(media.fmtp, aac_config(audio)) { return .None }
+    if !aac_parameters(media.fmtp, aac_config(audio), pull) { return .None }
     .Some(audio)
 }
 

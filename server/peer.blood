@@ -10,6 +10,7 @@ priv linear struct Peer {
     port: u16,
     session: Session,
     slot: u64 = UNBOUND,
+    pull: bool = false,
     rx: Input,
     q: Queue,
     readable: bool = false,
@@ -46,6 +47,14 @@ priv fn queue_reply(mut p: Peer, mut b: Budget, l: Limits, reply: str, now: u64)
     }
 }
 
+priv fn start_publisher(mut session: Session, mut src: Source, l: Limits, now: u64) {
+    session.until = now + l.publisher_ns
+    session.report_at = now + l.report_ns
+    src.progress_at = now
+    src.audio.progress_at = now
+    if l.health_ns != 0 { src.health_at = now + l.health_ns }
+}
+
 priv fn handle_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits,
     head: Request, size: u64, now: u64) needs { std.sys.Random } {
     let reason = ""
@@ -76,18 +85,13 @@ priv fn handle_request(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l:
     if !p.reason.is_empty() { return }
     if status != 200 { after_writes(mut p, reason); return }
     if head.method == "TEARDOWN" { after_writes(mut p, "teardown"); return }
-    if is_source(p.session) {
-        if head.method == "ANNOUNCE" || head.method == "RECORD" { p.session.until = now + l.publisher_ns }
-    } else {
-        p.session.until = now + l.session_ns
-    }
-    if head.method == "RECORD" || head.method == "PLAY" {
-        p.session.report_at = now + l.report_ns
-    }
     if head.method == "RECORD" {
-        paths[p.slot].source.progress_at = now
-        paths[p.slot].source.audio.progress_at = now
-        if l.health_ns != 0 { paths[p.slot].source.health_at = now + l.health_ns }
+        start_publisher(mut p.session, mut paths[p.slot].source, l, now)
+    } else if head.method == "ANNOUNCE" {
+        p.session.until = now + l.publisher_ns
+    } else if !is_source(p.session) {
+        p.session.until = now + l.session_ns
+        if head.method == "PLAY" { p.session.report_at = now + l.report_ns }
     }
 }
 
@@ -97,7 +101,7 @@ priv fn receive(mut p: Peer) needs { OpenSsl, std.sys.Net } {
     if room == 0 { return }
     if p.tls.handle is .Some(handle) { receive_tls(mut p, handle); return }
     match (try std.sys.Net.recv_upto(p.fd, mut p.rx.bytes, room)) {
-        .Ok(0) => after_writes(mut p, "eof"),
+        .Ok(0) => if p.pull { terminate(mut p, "eof") } else { after_writes(mut p, "eof") },
         .Ok(n) => p.received += n,
         .Err(e) => if !(e.kind is .WouldBlock) { terminate(mut p, "read_error") },
     }
@@ -107,7 +111,7 @@ priv fn publisher_paused(p: Peer, paths: Vec<PathState>) -> bool {
     is_source(p.session) && ready_media(paths[p.slot])
 }
 
-priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limits, now: u64)
+priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut pulls: Vec<Pull>, mut b: Budget, l: Limits, now: u64)
     -> u64 needs { OpenSsl, std.sys.Net, std.sys.Random } {
     if p.readable && p.rx.bytes.is_empty() { receive(mut p) }
     for _i in 0u64..16 {
@@ -115,7 +119,7 @@ priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limi
         if p.rx.bytes.is_empty() { break }
         if p.rx.since == 0 { p.rx.since = now }
         let source = p.session.stage is .Recording
-        let m = message(mut p.rx, l, p.session)
+        let m = message(mut p.rx, l, p.session, p.pull)
         match m {
             .Need => {
                 if !more_space(mut p.rx, mut b, l) { terminate(mut p, "process_limit"); break }
@@ -123,12 +127,18 @@ priv fn read_turn(mut p: Peer, mut paths: Vec<PathState>, mut b: Budget, l: Limi
                 receive(mut p)
             },
             .Reject { reason } => {
-                if reason == "header_length" {
+                if !p.pull && reason == "header_length" {
                     let head = parse_request(p.rx.bytes.view_of()[..l.header_bytes], l.origin)
                     head.status = 400
                     handle_request(mut p, mut paths, mut b, l, head, p.rx.header, now)
                     if p.drain { p.reason = reason.clone() }
                 } else { terminate(mut p, reason) }
+            },
+            .Reply { head, size } => {
+                let slot = p.slot
+                let reason = pull_reply(mut p, mut pulls[slot], mut paths[slot].source, mut b, l, head, size, now)
+                if !reason.is_empty() { terminate(mut p, reason) }
+                consumed(mut p.rx, size, now)
             },
             .Request { head, size } => {
                 handle_request(mut p, mut paths, mut b, l, head, size, now)
@@ -211,7 +221,8 @@ priv fn check_timeout(mut p: Peer, mut b: Budget, l: Limits, now: u64) {
         }
     }
     if now >= p.session.until {
-        let reason = if is_source(p.session) { "publisher_timeout" }
+        let reason = if p.pull && p.session.cseq.is_none() { "connect_timeout" }
+            else if is_source(p.session) { "publisher_timeout" }
             else if p.session.stage is .Idle { "request_timeout" }
             else { "session_timeout" }
         terminate(mut p, reason)

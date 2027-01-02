@@ -32,11 +32,16 @@ priv fn valid_access(options: AccessOptions, resync: bool) -> bool {
     if resync || options.cert.is_empty() || options.key.is_empty() || options.ca.is_empty() || options.grants.is_empty() {
         return false
     }
-    let .Ok(ip) = try std.sys.Ipv4Addr.parse(options.listen) else { return false }
-    if ip.text() != options.listen { return false }
+    private_ip(options.listen).is_some()
+}
+
+priv fn private_ip(address: str) -> Option<std.sys.Ipv4Addr> {
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(address) else { return .None }
+    if ip.text() != address { return .None }
     let a = ip.octets()
-    options.listen == "127.0.0.1" || a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31)
-        || (a[0] == 192 && a[1] == 168)
+    if address == "127.0.0.1" || a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31)
+        || (a[0] == 192 && a[1] == 168) { return .Some(ip) }
+    .None
 }
 
 test "LAN access requires a single explicit listener and complete credentials" {

@@ -1,0 +1,122 @@
+namespace hakudo
+
+priv const PULL_FILE_BYTES: u64 = 65536
+priv const PULL_URI_BYTES: u64 = 2048
+
+priv struct PullEndpoint {
+    ip: std.sys.Ipv4Addr,
+    port: u16,
+    origin: str,
+    url: str,
+}
+
+priv struct PullSpec {
+    name: str,
+    path_id: u64,
+    endpoint: PullEndpoint,
+    clock: PlaybackClock,
+}
+
+priv fn valid_pull_path(path: [u8]) -> bool {
+    if path.len == 0 || path[0] != '/' { return false }
+    let start = 1u64
+    let query = false
+    let escape = 0u8
+    for i in 1u64..(path.len + 1) {
+        let c = if i == path.len { '/' } else { path[i] }
+        if escape != 0 {
+            if std.bytes.find_byte_opt("0123456789ABCDEFabcdef", c).is_none() { return false }
+            escape -= 1
+        } else if !query && (c == '/' || c == '?') {
+            let part = path[start..i]
+            if part.eq(".") || part.eq("..") || (part.len == 0 && i < path.len && c == '/') { return false }
+            start = i + 1
+            query = c == '?'
+        } else if c == '%' {
+            escape = 2
+        } else if !std.text.is_ascii_alnum(c) && std.bytes.find_byte_opt("._~!$&'()*+,;=:-/?", c).is_none() {
+            return false
+        }
+    }
+    true
+}
+
+priv fn pull_endpoint(url: str) -> Option<PullEndpoint> {
+    if url.len() > PULL_URI_BYTES || !url.starts_with("rtsp://") { return .None }
+    let .Ok(slash) = try url.find_from("/", 7) else { return .None }
+    if !valid_pull_path(url[slash..]) { return .None }
+    let address = url[7..slash].clone().splitn(":", 3)
+    if address.len() > 2 { return .None }
+    let ip = private_ip(address[0])?
+    let port = if address.len() == 2 { decimal(address[1])? } else { 554u64 }
+    if port == 0 || port > 65535 || (address.len() == 2 && address[1] != "$port") { return .None }
+    .Some(PullEndpoint { ip, port: port.to_u16(), origin: url[..slash].clone(), url: url.clone() })
+}
+
+priv fn pull_target(remote: PullEndpoint, base: str, control: str) -> Option<str> {
+    if control.is_empty() || control == "*" { return .Some(base.clone()) }
+    if control.len() > PULL_URI_BYTES { return .None }
+    let value = if control.starts_with("rtsp://") {
+        control.clone()
+    } else if control.starts_with("/") {
+        "${remote.origin}$control"
+    } else {
+        if control.contains(":") { return .None }
+        let end = base.find_from("?", 0) ?? base.len()
+        let root = base[..end]
+        if root.ends_with("/") || control.starts_with("?") { "$root$control" } else { "$root/$control" }
+    }
+    let target = pull_endpoint(value)?
+    if target.ip != remote.ip || target.port != remote.port { return .None }
+    .Some(move value)
+}
+
+priv fn pull_path_id(l: Limits, name: str) -> Option<u64> {
+    if l.access.listen.is_empty() { return .Some(0) }
+    for row in l.grants {
+        if row.path == name && row.role is .View { return .Some(row.path_id) }
+    }
+    .None
+}
+
+priv fn parse_pulls(text: str, l: Limits, listener: std.sys.Ipv4Addr) -> Option<Vec<PullSpec>> {
+    if text.len() > PULL_FILE_BYTES { return .None }
+    let specs = Vec.new<PullSpec>()
+    let data: [u8] = text
+    let at = 0u64
+    while at < data.len {
+        let start = at
+        let end = std.bytes.next_line(data, mut at)
+        if end < data.len && data[at - 1] != '\n' { return .None }
+        for c in data[start..end] {
+            if (c < 32 && c != '\t') || c == 127 { return .None }
+        }
+        let line = text[start..end].trim_view()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if !line.is_ascii() || line.len() > PULL_URI_BYTES + NAME_BYTES + 128 { return .None }
+        if specs.len() >= l.path_slots || specs.len() + 1 >= l.connections { return .None }
+        let fields = line.split_whitespace()
+        let clock: PlaybackClock = match fields.len() {
+            2 => .Sender,
+            3 if fields[2] == "clock=sender" => .Sender,
+            3 if fields[2] == "clock=arrival" => .Arrival,
+            _ => { return .None },
+        }
+        let name = stream_name(fields[0])
+        if name.is_empty() { return .None }
+        for old in specs { if old.name == name { return .None } }
+        let path_id = pull_path_id(l, name)?
+        let endpoint = pull_endpoint(fields[1])?
+        if endpoint.ip == listener && endpoint.port == l.port { return .None }
+        specs.push(PullSpec { name, path_id, endpoint: move endpoint, clock })
+    }
+    if specs.is_empty() { return .None }
+    .Some(move specs)
+}
+
+priv fn read_pulls(file: str, l: Limits, ip: std.sys.Ipv4Addr) -> Option<Vec<PullSpec>> needs { std.sys.Fs } {
+    if file.is_empty() { return .Some(Vec.new<PullSpec>()) }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded(file, PULL_FILE_BYTES) else { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(data.view_of()) else { return .None }
+    parse_pulls(text, l, ip)
+}

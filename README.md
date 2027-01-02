@@ -1,6 +1,6 @@
 # Hakudo
 
-Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live H.264 streams with optional [AAC audio](#publish-with-aac-audio) over TCP without re-encoding. Use a different path for each publisher. Viewers choose a stream by opening its URL.
+Hakudo is an experimental [RTSP relay](server/) written in [Blood](https://github.com/anomalyco/blood). One process relays multiple live H.264 streams with optional [AAC audio](#publish-with-aac-audio) over TCP without re-encoding. Give each publisher or [upstream RTSP source](#pull-an-rtsp-stream) its own path. Viewers choose a stream by opening its local URL.
 
 **Start with synthetic video on a single-user machine.** By default, Hakudo accepts unencrypted RTSP only on `127.0.0.1`. Any local process can publish or watch. For a controlled private LAN, [enable RTSPS with client certificates](docs/protected-access.md) and give each client permission to publish or watch specific paths. Read the [security policy](SECURITY.md) first. Recording and UDP remain outside the [supported scope](docs/relay.md).
 
@@ -148,7 +148,25 @@ Each [path](docs/relay.md#stream-names) accepts one publisher. Stop one FFmpeg p
 
 If you see no video, check the [publishing and playback steps](docs/development.md#publish-and-watch-a-stream) and the [recovery guide](docs/recovery.md). On a Mac, you can also [build, run the standalone executable, and verify playback in one test](docs/release.md#run-the-combined-check).
 
+## Pull an RTSP stream
+
+If a camera or server already publishes H.264, Hakudo can connect to it and share one upstream connection among viewers. Use a trusted source on loopback or an isolated private network. The upstream connection is **unencrypted and unauthenticated**, even when viewers use RTSPS.
+
+For a source running on port 9554, map its `/source` stream to the local path `/front`.
+
+```sh
+work=$(mktemp -d)
+printf '%s\n' '/front rtsp://127.0.0.1:9554/source' > "$work/pulls.txt"
+./server/hakudo --pulls "$work/pulls.txt"
+```
+
+After `event=pull_live`, open `rtsp://127.0.0.1:8554/front` with FFplay over TCP. Hakudo retries when the source goes offline. Reopen the viewer after the source returns. The [pull guide](docs/rtsp-pull.md) shows how to try this with FFmpeg, configure multiple sources and diagnose a failed connection.
+
+Hakudo uses sender reports to synchronize audio and video by default. If the source replaces the original timestamps, try `clock=arrival` at the end of that source's row and restart Hakudo. [Compare playback](docs/rtsp-pull.md#check-audio-synchronization) before keeping the estimate.
+
 ## What we tested
+
+- The [RTSP pull checks](docs/benchmarks/phase-10-pull.md) cover Hakudo and MediaMTX as sources, protected viewing and recovery after source loss.
 
 - The [audio checks](docs/benchmarks/phase-9.md) cover H.264 with AAC, late joins, loss, reconnection, and audio and video synchronization.
 - The [protected access checks](docs/benchmarks/phase-8.md) cover client identity, per-path permissions, frame progress and the cost of TLS on loopback.
@@ -172,7 +190,8 @@ work=$(mktemp -d)
   python3 -B experiments/phase3/playback.py "$work/defaults" --ffmpeg-defaults &&
   python3 -B experiments/phase3/multistream.py "$work/multiple" \
     --references "$work/playback/result.json" "$work/defaults/result.json" &&
-  python3 -B experiments/phase8/playback.py "$work/protected" --reference "$work/defaults/result.json"
+  python3 -B experiments/phase8/playback.py "$work/protected" --reference "$work/defaults/result.json" &&
+  python3 -B experiments/phase10/playback.py "$work/pull" --tls
 ```
 
 [Development guide](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Instructions for agents](AGENTS.md)

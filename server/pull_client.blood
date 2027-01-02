@@ -1,0 +1,136 @@
+namespace hakudo
+
+@derive(Copy)
+priv enum PullStep { Retry, Connecting, Describe, Video, Audio, Play, Streaming, Keepalive, Teardown }
+
+priv const DEFAULT_KEEPALIVE: u64 = 30 * SECOND
+
+priv struct PullClient {
+    step: PullStep = .Retry,
+    at: u64 = 0,
+    interval: u64 = DEFAULT_KEEPALIVE,
+    aggregate: str = "",
+    video: str = "",
+    audio: str = "",
+}
+
+priv struct Pull {
+    spec: PullSpec,
+    client: PullClient = PullClient {},
+    delay: u64 = SECOND,
+}
+
+priv fn pull_request(c: PullClient, url: str, s: Session, n: u64) -> str {
+    let line = match c.step {
+        .Describe => "DESCRIBE $url",
+        .Video => "SETUP ${c.video}",
+        .Audio => "SETUP ${c.audio}",
+        .Play => "PLAY ${c.aggregate}",
+        .Keepalive => "OPTIONS ${c.aggregate}",
+        .Teardown => "TEARDOWN ${c.aggregate}",
+        _ => { assert false; return "" },
+    }
+    line.push(" RTSP/1.0\r\nCSeq: $n\r\nUser-Agent: Hakudo\r\n")
+    if !s.id.is_empty() { line.push("Session: ${s.id}\r\n") }
+    if c.step is .Describe { line.push("Accept: application/sdp\r\n") }
+    if c.step is .Video | .Audio {
+        let pair = if c.step is .Video { "0-1" }
+            else if s.video is .Some(video) && video.rtp <= 3 && video.rtcp >= 2 { "6-7" }
+            else { "2-3" }
+        line.push("Transport: RTP/AVP/TCP;unicast;interleaved=$pair\r\n")
+    }
+    line.push("\r\n")
+    line
+}
+
+priv fn ask_upstream(mut p: Peer, mut pull: Pull, mut b: Budget, l: Limits, step: PullStep, now: u64) {
+    let seq = (p.session.cseq ?? 0u64) + 1
+    p.session.cseq = .Some(seq)
+    pull.client.step = step
+    if step is .Keepalive {
+        pull.client.at = now + l.request_ns
+    } else {
+        pull.client.at = std.u64.MAX
+        p.session.until = now + l.request_ns
+    }
+    let message = pull_request(pull.client, pull.spec.endpoint.url, p.session, seq)
+    queue_reply(mut p, mut b, l, message, now)
+}
+
+priv fn set_controls(mut client: PullClient, remote: PullEndpoint, head: PullResponse, offer: PullSdp) -> bool {
+    let value = if head.base.is_empty() { head.location.clone() } else { head.base.clone() }
+    let .Some(base) = pull_target(remote, remote.url, value) else { return false }
+    let .Some(aggregate) = pull_target(remote, base, offer.aggregate) else { return false }
+    let .Some(video) = pull_target(remote, base, offer.video) else { return false }
+    if offer.description.audio.is_some() {
+        let .Some(audio) = pull_target(remote, base, offer.audio) else { return false }
+        if video == audio { return false }
+        client.audio = move audio
+    }
+    client.aggregate = move aggregate
+    client.video = move video
+    true
+}
+
+priv fn pull_description(mut pull: Pull, head: PullResponse, body: [u8], token: u64, mut src: Source)
+    -> str needs { std.sys.Random } {
+    if !head.sdp || !head.session.is_empty() || head.transport.is_some() { return "pull_description" }
+    let offer = match parse_pull_sdp(body) {
+        .Ok(value) => move value,
+        .Err(error) => { return sdp_reason(error) },
+    }
+    if !set_controls(mut pull.client, pull.spec.endpoint, head, offer) { return "pull_control" }
+    let .Some(path) = publication(pull.spec.name, token, move offer.description) else { return "random" }
+    path.path_id = pull.spec.path_id
+    let clock: PlaybackClock = if audio_offer(path).is_some() { pull.spec.clock } else { .Sender }
+    src = Source { path: move path, clock }
+    ""
+}
+
+priv fn pull_reply(mut p: Peer, mut pull: Pull, mut src: Source, mut b: Budget, l: Limits,
+    head: PullResponse, size: u64, now: u64) -> str needs { std.sys.Random } {
+    p.status = head.status
+    let step = pull.client.step
+    if step is .Streaming | .Connecting | .Retry | .Teardown || p.session.cseq != .Some(head.cseq) { return "pull_sequence" }
+    if head.status != 200 { return "pull_status" }
+    if !(step is .Keepalive) && p.q.count != 0 { return "pull_sequence" }
+    if step is .Describe {
+        let body = p.rx.bytes.view_of()[p.rx.header..size]
+        let error = pull_description(mut pull, head, body, p.token, mut src)
+        if !error.is_empty() { return error }
+        ask_upstream(mut p, mut pull, mut b, l, .Video, now)
+        return ""
+    }
+    if head.content_length != 0 { return "pull_body" }
+    if (head.session.is_empty() && !(step is .Keepalive)) ||
+        (!p.session.id.is_empty() && !head.session.is_empty() && head.session != p.session.id) {
+        return "pull_session"
+    }
+    if head.timeout != 0 { pull.client.interval = std.num.min(head.timeout, 60) * SECOND / 2 }
+    if step is .Video | .Audio {
+        let .Some(pair) = head.transport else { return "pull_transport" }
+        if step is .Video {
+            p.session.id = head.session.clone()
+            p.session.video = .Some(pair)
+            src.input.ssrc = pair.peer_ssrc
+        } else {
+            let .Some(other) = p.session.video else { return "pull_transport" }
+            if pair.rtp <= other.rtcp && pair.rtcp >= other.rtp { return "pull_transport" }
+            p.session.audio = .Some(pair)
+            src.audio.input.ssrc = pair.peer_ssrc
+        }
+        let needs_audio = step is .Video && !pull.client.audio.is_empty()
+        ask_upstream(mut p, mut pull, mut b, l, if needs_audio { .Audio } else { .Play }, now)
+        return ""
+    }
+    if head.transport.is_some() { return "pull_transport" }
+    if step is .Play {
+        src.path.live = true
+        p.session.stage = .Recording
+        p.session.generation = p.token
+        start_publisher(mut p.session, mut src, l, now)
+    }
+    pull.client.step = .Streaming
+    pull.client.at = now + pull.client.interval
+    ""
+}

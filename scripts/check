@@ -34,6 +34,7 @@ done
 python3 -B -m unittest discover -s experiments/phase3 -v
 python3 -B -m unittest discover -s experiments/phase8 -v
 python3 -B -m unittest discover -s experiments/phase9 -v
+python3 -B -m unittest discover -s experiments/phase10 -v
 python3 -B -m unittest discover -s experiments/phase4 -v
 for phase in phase5 phase7
 do

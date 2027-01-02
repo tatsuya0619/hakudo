@@ -51,6 +51,15 @@ priv fn serve(move l: Limits) -> u8
     std.sys.Net.set_nonblocking(listener, true)?
     l.port = std.sys.Net.local_port(listener)?
     if protected { l.origin = "rtsps://$address:${l.port}" }
+    let .Some(specs) = read_pulls(l.pull_file, l, ip) else {
+        std.sys.Stdio.eprintln("hakudo: check the pull file, listener, view grants and available slots")
+        return 2
+    }
+    l.pull_count = specs.len()
+    if !reserve_pulls(mut budget, l) {
+        std.sys.Stdio.eprintln("hakudo: configured pulls exceed the stream or process budget")
+        return 2
+    }
     let poll = std.sys.Poll.open()?
     errdefer { let _ = try std.sys.Poll.close(mut poll) }
     let read = std.sys.Interest.of(.Readable)
@@ -62,12 +71,14 @@ priv fn serve(move l: Limits) -> u8
     let paths = Vec.with_capacity<PathState>(l.path_slots)
     assert paths.cap() == l.path_slots
     let r = Relay { context, peers: move peers, paths: move paths, budget, poll }
+    install_pulls(mut r, l, move specs)
     let startup = "event=ready port=${l.port} max=${l.connections} bytes=${budget.total} stream=${budget.stream}"
     startup.push(" process_limit=${l.process_bytes} stream_limit=${l.stream_bytes}")
     startup.push(" peer_size=${std.mem.size_of<Peer>()} slot_size=${std.mem.size_of<Option<Pending>>()}")
     startup.push(" packet_size=${std.mem.size_of<Packet>()} overhead=${packet_cost(0)}")
     startup.push(" peer_slots=${l.peer_slots} queue_slots=${l.queue_slots} frame_slots=${l.frame_slots} audio_slots=${l.audio_slots}")
     startup.push(" path_slots=${l.path_slots} path_size=${std.mem.size_of<PathState>()} frame_reserve=${frame_reserve(l)} control_bytes=$CONTROL_BYTES")
+    if l.pull_count != 0 { startup.push(" pulls=${l.pull_count}") }
     if protected { startup.push(" transport=rtsps tls_peer=$TLS_PEER_BYTES tls_handshake=$TLS_HANDSHAKE_BYTES") }
     log_line(mut r.stats, startup)
     let result = try run_loop(mut r, l, listener, signals)

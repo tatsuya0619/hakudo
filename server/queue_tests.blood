@@ -152,7 +152,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                 } else {
                     assert (try std.sys.Net.send(fd, f.batch.view_of()[..start])).is_ok()
                     advance(mut q, mut b, start, now)
-                    assert q.video.packets == 1 && q.video.octets == 3 && q.video.first_pts == 450 && q.offset == start - 19
+                    assert q.video.packets == 1 && q.video.octets == 3 && q.video.anchor_pts == 450 && q.offset == start - 19
                     assert q.count == 1 && q.bytes == 20 && b.refs == 3
                     stage_frame(mut f.batch, f.packets, 8)
                 }
@@ -160,7 +160,7 @@ test "batch writes preserve per-viewer channels and continue partway through a l
                     enqueue(mut q, mut b, move reply, 0, now)
                 } else { assert false }
                 assert flush(fd, mut tls, mut q, mut b, l, b"") == "" && q.count == 0
-                assert q.sent == expected.len() && q.video.packets == 2 && q.video.octets == 7 && q.video.first_rtp_at >= now
+                assert q.sent == expected.len() && q.video.packets == 2 && q.video.octets == 7 && q.video.anchor_at >= now
                 close_queue(move q, mut b, now)
                 let rx = std.bytes.Bytes.new()
                 while rx.len() < expected.len() {

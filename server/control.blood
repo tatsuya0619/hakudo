@@ -21,6 +21,7 @@ priv struct Session {
     report_at: u64 = 0,
     report_tail: ReportTail = .None,
     mapped: bool = false,
+    audio_remaining: i32 = 0,
     wait_at: u64 = 0,
     wait_after: u64 = 0,
     recovering: bool = false,
@@ -105,6 +106,14 @@ priv fn sdp_reason(error: SdpError) -> str {
     }
 }
 
+priv fn publication(name: str, token: u64, move sdp: StreamSdp) -> Option<Publication> needs { std.sys.Random } {
+    let .Ok(random) = try std.sys.Random.bytes(8) else { return .None }
+    let ssrc = std.bytes.load_u32_be(random, 0)
+    let audio_ssrc = std.bytes.load_u32_be(random, 4)
+    if audio_ssrc == ssrc { audio_ssrc = ssrc ^ 1 }
+    .Some(Publication { name: name.clone(), owner: token, sdp: .Some(move sdp), ssrc, audio_ssrc })
+}
+
 priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Request,
     body: [u8], mut reason: str, listen: str = "") -> u64 needs { std.sys.Random } {
     reason = if req.status == 415 { "unsupported_content_type" } else { "rtsp_error" }
@@ -128,11 +137,8 @@ priv fn transition(mut s: Session, mut stream: Publication, token: u64, req: Req
                 return 415
             },
         }
-        let .Ok(random) = try std.sys.Random.bytes(8) else { return 503 }
-        let ssrc = std.bytes.load_u32_be(random, 0)
-        let audio_ssrc = std.bytes.load_u32_be(random, 4)
-        if audio_ssrc == ssrc { audio_ssrc = ssrc ^ 1 }
-        stream = Publication { name: req.path.clone(), owner: token, sdp: .Some(move sdp), ssrc, audio_ssrc }
+        let .Some(next) = publication(req.path, token, move sdp) else { return 503 }
+        stream = move next
         s.generation = token
         s.stage = .Announced
         return 200

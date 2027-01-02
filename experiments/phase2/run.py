@@ -53,12 +53,17 @@ def terminate(child):
 
 
 @contextmanager
-def server(binary, path, queue=512, timeout=10, procs=14):
+def server(binary, path, queue=512, timeout=10, procs=14, *, use_absolute_timestamp=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         addr = f"127.0.0.1:{sock.getsockname()[1]}"
     config = path / "server.yml"
     template = CONFIG.read_text().replace("127.0.0.1:18554", addr)
+    if use_absolute_timestamp:
+        live = "  live:\n    source: publisher\n"
+        if template.count(live) != 1:
+            raise ValueError("expected a single live publisher in the MediaMTX test configuration")
+        template = template.replace(live, live + "    useAbsoluteTimestamp: true\n")
     config.write_text(f"writeQueueSize: {queue}\nwriteTimeout: {timeout}s\n" + template)
     log = path / "server.log"
     with log.open("wb") as out:

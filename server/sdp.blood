@@ -19,7 +19,7 @@ priv struct AudioSdp {
 priv struct SdpMedia {
     track: u8 = 0,
     payload_type: u8 = 0,
-    control: bool = false,
+    control: str = "",
     mapping: str = "",
     fmtp: str = "",
 }
@@ -27,18 +27,19 @@ priv struct SdpMedia {
 @derive(Copy)
 priv enum SdpError { Invalid, Audio, Codec, Tracks, PayloadType }
 
-priv fn sdp_origin(line: str, listen: str) -> bool {
+priv fn sdp_origin_address(line: str) -> Option<str> {
     let parts = line.splitn(" ", 7)
-    parts.len() == 6 && parts[0].starts_with("o=") && parts[0].len() > 2
-        && decimal(parts[1]).is_some() && decimal(parts[2]).is_some()
-        && parts[3] == "IN" && parts[4] == "IP4"
-        && (parts[5] == "127.0.0.1" || parts[5] == "0.0.0.0" || (!listen.is_empty() && parts[5] == listen))
+    if parts.len() != 6 || !parts[0].starts_with("o=") || parts[0].len() <= 2
+        || decimal(parts[1]).is_none() || decimal(parts[2]).is_none()
+        || parts[3] != "IN" || parts[4] != "IP4" { return .None }
+    .Some(parts[5].clone())
 }
 
 priv fn sdp_preamble(body: [u8], mut at: u64, listen: str) -> bool {
     if control_line(body, mut at) != .Some("v=0") { return false }
     let .Some(origin) = control_line(body, mut at) else { return false }
-    if !sdp_origin(origin, listen) { return false }
+    let .Some(ip) = sdp_origin_address(origin) else { return false }
+    if ip != "127.0.0.1" && ip != "0.0.0.0" && (listen.is_empty() || ip != listen) { return false }
     let .Some(name) = control_line(body, mut at) else { return false }
     if !name.starts_with("s=") || name.len() == 2 { return false }
     let .Some(address) = control_line(body, mut at) else { return false }
@@ -129,8 +130,9 @@ priv fn video_parameters(fmtp: str, payload_type: u8) -> Option<StreamSdp> {
 priv fn media_attribute(mut media: SdpMedia, line: str) -> bool {
     let pt = media.payload_type
     if line.starts_with("b=AS:") { return true }
-    if !media.control && line == "a=control:streamid=${media.track}" {
-        media.control = true
+    if (try line.strip_prefix("a=control:")) is .Ok(control) {
+        if !media.control.is_empty() || control != "streamid=${media.track}" { return false }
+        media.control = control
     } else if media.mapping.is_empty() && line.starts_with("a=rtpmap:") {
         let .Ok(mapping) = try line.strip_prefix("a=rtpmap:$pt ") else { return false }
         if mapping.is_empty() { return false }
@@ -146,13 +148,36 @@ priv fn media_attribute(mut media: SdpMedia, line: str) -> bool {
 }
 
 priv fn video_description(media: SdpMedia) -> Result<StreamSdp, SdpError> {
-    if !media.control { return .Err(.Invalid) }
+    if media.control.is_empty() { return .Err(.Invalid) }
     let .Ok(codec) = try media.mapping.split_once("/") else { return .Err(.Invalid) }
     if !rtsp_token(codec.before) || decimal(codec.after).is_none() { return .Err(.Invalid) }
     if !codec.before.eq_ignore_ascii_case("H264") { return .Err(.Codec) }
     if codec.after != "90000" { return .Err(.Invalid) }
     let .Some(video) = video_parameters(media.fmtp, media.payload_type) else { return .Err(.Invalid) }
     .Ok(move video)
+}
+
+priv fn start_media(line: str, mut video: SdpMedia, mut audio: SdpMedia) -> Result<bool, SdpError> {
+    let is_audio = line.starts_with("m=audio ")
+    if !is_audio && !line.starts_with("m=video ") { return .Err(.Invalid) }
+    if (is_audio && audio.payload_type != 0) || (!is_audio && video.payload_type != 0) {
+        return .Err(.Tracks)
+    }
+    let prefix = if is_audio { "m=audio 0 RTP/AVP " } else { "m=video 0 RTP/AVP " }
+    let invalid: SdpError = if is_audio { .Audio } else { .Invalid }
+    let .Ok(number) = try line.strip_prefix(prefix) else { return .Err(invalid) }
+    let .Some(n) = decimal(number) else { return .Err(invalid) }
+    if number != "$n" { return .Err(invalid) }
+    if n < 96 || n > 127 { return .Err(.PayloadType) }
+    // FFmpeg numbers streamid by ANNOUNCE order. DESCRIBE always puts video first.
+    if is_audio {
+        audio.payload_type = n.to_u8()
+        if video.payload_type != 0 { audio.track = 1 }
+    } else {
+        video.payload_type = n.to_u8()
+        if audio.payload_type != 0 { video.track = 1 }
+    }
+    .Ok(is_audio)
 }
 
 priv fn parse_sdp(body: [u8], listen: str = "") -> Result<StreamSdp, SdpError> {
@@ -165,24 +190,9 @@ priv fn parse_sdp(body: [u8], listen: str = "") -> Result<StreamSdp, SdpError> {
     while at < body.len {
         let .Some(line) = control_line(body, mut at) else { return .Err(.Invalid) }
         if line.starts_with("m=") {
-            is_audio = line.starts_with("m=audio ")
-            if !is_audio && !line.starts_with("m=video ") { return .Err(.Invalid) }
-            if (is_audio && audio.payload_type != 0) || (!is_audio && video.payload_type != 0) {
-                return .Err(.Tracks)
-            }
-            let prefix = if is_audio { "m=audio 0 RTP/AVP " } else { "m=video 0 RTP/AVP " }
-            let invalid: SdpError = if is_audio { .Audio } else { .Invalid }
-            let .Ok(number) = try line.strip_prefix(prefix) else { return .Err(invalid) }
-            let .Some(n) = decimal(number) else { return .Err(invalid) }
-            if number != "$n" { return .Err(invalid) }
-            if n < 96 || n > 127 { return .Err(.PayloadType) }
-            // FFmpeg numbers streamid by ANNOUNCE order. DESCRIBE always puts video first.
-            if is_audio {
-                audio.payload_type = n.to_u8()
-                if video.payload_type != 0 { audio.track = 1 }
-            } else {
-                video.payload_type = n.to_u8()
-                if audio.payload_type != 0 { video.track = 1 }
+            is_audio = match start_media(line, mut video, mut audio) {
+                .Ok(value) => value,
+                .Err(error) => { return .Err(error) },
             }
         } else if is_audio {
             if !media_attribute(mut audio, line) { return .Err(.Audio) }
@@ -194,9 +204,13 @@ priv fn parse_sdp(body: [u8], listen: str = "") -> Result<StreamSdp, SdpError> {
             return .Err(.Invalid)
         }
     }
+    stream_description(video, audio, false)
+}
+
+priv fn stream_description(video: SdpMedia, audio: SdpMedia, pull: bool) -> Result<StreamSdp, SdpError> {
     if audio.payload_type == 0 { return video_description(video) }
     if video.payload_type == 0 { return .Err(.Audio) }
-    let .Some(info) = audio_description(audio) else { return .Err(.Audio) }
+    let .Some(info) = audio_description(audio, pull) else { return .Err(.Audio) }
     if video.payload_type == audio.payload_type { return .Err(.PayloadType) }
     let result = match video_description(video) {
         .Ok(value) => move value,

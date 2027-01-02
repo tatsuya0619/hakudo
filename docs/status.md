@@ -4,9 +4,15 @@
 
 [Nix and CI](decisions/0013-linux-playback.md) cover Apple Silicon Macs and Ubuntu 24.04 on x86_64 and arm64. For PRs targeting `main` and pushes to `main`, each platform [builds and tests the server](development.md#required-pr-and-ci-checks) and [verifies decoded audio and video in both modes](development.md#verify-playback-without-a-display). Binary distribution is on hold. See the [README](../README.md) to try the source build.
 
+## Phase 10, RTSP pull
+
+The [pull implementation](phases/10-rtsp-pull.md) is ready for review. Use [`--pulls FILE`](rtsp-pull.md) to map a trusted RTSP source to a local path. The relay reserves each path, connects before any viewer arrives and retries after source loss. Viewers must reopen that path after it returns. Incoming client authentication stays in place. The outgoing connection uses plaintext RTSP on loopback or an isolated private IPv4 network.
+
+The [loopback checks](benchmarks/phase-10-pull.md) use Hakudo and MediaMTX as sources. They cover decoded H.264 with AAC, protected viewing and reconnects. The relay now limits [changes to A/V timing](benchmarks/phase-10-pull.md#when-the-source-clock-changes) for active pull viewers. Verify [the initial offset](rtsp-pull.md#check-audio-synchronization) with your source. A source that replaces the original timestamps can opt into `clock=arrival`. Other sources still use sender reports by default. We have not tested a physical camera or an upstream LAN connection.
+
 ## Phase 9
 
-[Phase 9](phases/09-audio.md) adds one optional [AAC-LC track](relay.md#aac-audio) alongside H.264. Publishers can send mono or stereo at 44.1 or 48 kHz. Viewers can request either track or both. The same path grant covers both tracks. Existing video-only commands still work. The [client probes](research/audio.md) explain why the [proposed scope](decisions/0018-aac.md) leaves Opus for a separate change.
+[Phase 9](phases/09-audio.md) merged in [PR #7](https://github.com/tatsuya0619/hakudo/pull/7) and added one optional [AAC-LC track](relay.md#aac-audio) alongside H.264. Publishers can send mono or stereo at 44.1 or 48 kHz. Viewers can request either track or both. The same path grant covers both tracks. Existing video-only commands still work. The [client probes](research/audio.md) explain why the [accepted scope](decisions/0018-aac.md) leaves Opus for a separate change.
 
 In [two 30-minute loopback runs](benchmarks/phase-9.md#thirty-minute-runs), FFplay decoded all 1,797 interior flash and tone pairs per run. The largest difference between the decoded timestamps was 0.071 ms. With dummy audio output, FFplay finished 48.32 seconds after publication ended using its default audio clock and 1.405 seconds after publication ended using the video clock. See the [player control](benchmarks/phase-9.md#playback-clock-control) before interpreting these numbers. We have not measured physical speaker or display timing.
 
@@ -60,7 +66,7 @@ We ran the following stability tests and comparisons on `127.0.0.1` on a Mac min
 
 ## Next decisions
 
-1. Review the [Phase 9 evidence](benchmarks/phase-9.md) for synchronization, loss, reconnects and video-only playback. Decide separately when to begin upstream RTSP sources and H.265 in [Phase 10](roadmap.md#next-steps).
+1. Review the [pull design](decisions/0019-rtsp-pull.md) and [evidence](benchmarks/phase-10-pull.md). Choose a trusted camera for a compatibility check. Plan upstream authentication and encryption separately from [H.265](roadmap.md#next-steps).
 2. We checked the [Mac mini instructions](release.md#reproduction-from-the-instructions-alone) and ran automated checks on the MacBook Air before the rename. Next, have someone outside the team [build, play video, and run the short comparison](release.md#run-the-combined-check). [Record the results](release.md#what-to-record). A Mac without development tools remains untested.
 3. The Mac build will use one executable, `hakudo`. Review the [required notices, signing, notarization, and distribution channel](release.md#decisions-before-distribution). The owner will decide separately whether to release v0.1.0.
 

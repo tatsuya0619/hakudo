@@ -1,0 +1,51 @@
+namespace hakudo
+
+test "pull mappings reserve unique local paths and leave space for viewers" {
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse("127.0.0.1") else { assert false; return }
+    let l = Limits { connections: 3, path_slots: 3 }
+    let row = "/hall/front rtsp://192.168.1.20/live?channel=1&subtype=0"
+    let .Some(sources) = parse_pulls("# input\r\n$row\r\n /b\trtsp://127.0.0.1:15554/other", l, ip)
+        else { assert false; return }
+    assert sources.len() == 2 && sources[0].name == "/hall/front"
+    assert sources[0].endpoint.port == 554 && sources[1].endpoint.port == 15554
+    assert sources[0].clock is .Sender && sources[1].clock is .Sender
+    let .Some(mixed) = parse_pulls("$row clock=arrival\n/b rtsp://10.1.1.2/live\tclock=sender", l, ip)
+        else { assert false; return }
+    assert mixed[0].clock is .Arrival && mixed[1].clock is .Sender
+    for bad in ["", "# empty", "relative rtsp://10.1.1.2/camera", "$row\n$row", "$row extra",
+        "$row clock=", "$row clock=Arrival", "$row clock=wall", "$row clock=arrival clock=arrival",
+        "$row clock=sender clock=arrival", "$row clock=sender extra", "/a rtsp://127.0.0.1:8554/self clock=arrival",
+        "/a rtsp://127.0.0.1:8554/self", "/a rtsp://10.1.1.2/user\r/x rtsp://10.1.1.2/x",
+        "$row\n/b rtsp://10.1.1.2/live\n/c rtsp://10.1.1.3/live"] {
+        assert parse_pulls(bad, l, ip).is_none()
+    }
+    l.access.listen = "127.0.0.1"
+    l.grants.push(Grant { path_id: 5, path: "/hall/front", role: .Publish, identity: "test" })
+    assert parse_pulls(row, l, ip).is_none()
+    assert parse_pulls("$row clock=arrival", l, ip).is_none()
+    l.grants[0].role = .View
+    let .Some(allowed) = parse_pulls(row, l, ip) else { assert false; return }
+    assert allowed[0].path_id == 5
+}
+
+test "pull requests stay on the configured endpoint" {
+    let .Some(remote) = pull_endpoint("rtsp://172.16.8.1:554/live?cam=1") else { assert false; return }
+    assert pull_target(remote, remote.url, "*") == .Some(remote.url.clone())
+    assert pull_target(remote, remote.url, "trackID=2") == .Some("rtsp://172.16.8.1:554/live/trackID=2")
+    assert pull_target(remote, remote.url, "?track=1") == .Some("rtsp://172.16.8.1:554/live?track=1")
+    assert pull_target(remote, remote.url, "/channels/01") == .Some("rtsp://172.16.8.1:554/channels/01")
+    let url = "rtsp://172.16.8.1/game/"
+    assert pull_target(remote, remote.url, url) == .Some(url.clone())
+    assert pull_target(remote, url, "?track=2") == .Some("rtsp://172.16.8.1/game/?track=2")
+    assert pull_target(remote, url, "streamid=1") == .Some("rtsp://172.16.8.1/game/streamid=1")
+    for bad in ["rtsp://172.16.8.1:555/else", "rtsp://10.0.0.1/x", "rtsps://172.16.8.1/y",
+        "//10.0.0.1/live", "/../../channel", "trackID=1\r\nX: test", "bad%", "bad%Z1", "bad#frag"] {
+        assert pull_target(remote, remote.url, bad).is_none()
+    }
+    for bad in ["localhost/live", "example.org/live", "172.32.0.1/live", "127.0.0.2/live",
+        "user:secret@10.0.0.1/stream", "10.0.0.1", "10.0.0.1:0/x", "10.0.0.1:65536/x",
+        "10.0.0.1:080/x", "10.0.0.1:1:1/x", "10.0.0.1/has space"] {
+        assert pull_endpoint("rtsp://$bad").is_none()
+    }
+    assert pull_endpoint("rtsp://10.2.3.4/Streaming/Channels/101?sub=one%20two").is_some()
+}

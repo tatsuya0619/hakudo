@@ -1,0 +1,177 @@
+namespace hakudo
+
+priv fn arrival_limits() -> Limits {
+    Limits { packets: 2, frame_bytes: 128, frame_slots: allocated_slots<Packet>(128 / 17),
+        audio_slots: allocated_slots<Packet>(AUDIO_PACKETS) }
+}
+
+priv fn describe_arrival(mut src: Source, token: u64, rate: u64) {
+    provide { std.sys.Random.Fixed } {
+        let .Some(endpoint) = pull_endpoint("rtsp://127.0.0.1:9554/feed") else { assert false; return }
+        let pull = Pull { spec: PullSpec { name: "/test", path_id: 0, endpoint: move endpoint, clock: .Arrival } }
+        let response = PullResponse { status: 200, cseq: 1, sdp: true }
+        let body = viewer_sdp_fixture()
+        if rate == 44_100 { body.push(viewer_audio_fixture().replace("48000", "44100").replace("1190", "1210")) }
+        if rate == 48_000 { body.push(viewer_audio_fixture()) }
+        assert pull_description(mut pull, response, body, token, mut src) == ""
+    }
+}
+
+priv fn arrival_audio(seq: u16, timestamp: u32, marker: bool, data: [u8]) -> std.bytes.Bytes {
+    let packet = sample_rtp(seq, timestamp, marker, data)
+    packet.put_u16_be(0, if marker { 0x80e1 } else { 0x8061 })
+    rtp_set_ssrc(mut packet, 55)
+    packet
+}
+
+test "arrival clocks use the end of the first valid AAC group and the most delayed complete picture" {
+    for rate in [44_100u64, 48_000] {
+        for split in [false, true] {
+            check_arrival_pair(rate, split)
+        }
+    }
+}
+
+priv fn check_arrival_pair(rate: u64, split: bool) {
+    provide { std.sys.Clock.Test } {
+        let l = arrival_limits()
+        let b = Budget {}
+        let path = new_path(l, Publication {})
+        describe_arrival(mut path.source, 1, rate)
+        let s = report_session()
+        let q = new_queue(l)
+        let t = std.u64.MAX - 100 * SECOND
+        let bad = arrival_audio(1, 320, true, [0u8, 16, 0, 16, 1])
+        assert ingest(mut path, mut b, l, bad, .Audio, t) is .Done
+        let first = sample_rtp(1, 4000, true, [0x41u8, 128])
+        assert ingest(mut path, mut b, l, first, .Video, t) is .Done
+        clear_frame(mut path.frame, mut b)
+        if split {
+            let start = arrival_audio(2, 0xfffffc00, false, [0u8, 16, 0, 16, 1])
+            assert ingest(mut path, mut b, l, start, .Audio, t + MS) is .Done
+        }
+        let reordered = sample_rtp(2, 0xffffff00, true, [0x01u8, 0xa0])
+        assert ingest(mut path, mut b, l, reordered, .Video, t + 10 * MS) is .Done
+        clear_frame(mut path.frame, mut b)
+        let end = if split { arrival_audio(3, 0xfffffc00, true, [0u8, 16, 0, 16, 2]) }
+            else { arrival_audio(2, 0xfffffc00, true, [0u8, 32, 0, 8, 0, 8, 1, 2]) }
+        let limit = l.stream_bytes
+        l.stream_bytes = b.stream
+        assert ingest(mut path, mut b, l, end, .Audio, t + 20 * MS) is .Pressure(_)
+        l.stream_bytes = limit
+        assert ingest(mut path, mut b, l, end, .Audio, t + 25 * MS) is .Done
+        clear_frame(mut path.audio, mut b)
+        let idr = sample_rtp(3, 6000, false, [0x7cu8, 0x85, 128])
+        assert ingest(mut path, mut b, l, idr, .Video, t + 30 * MS) is .Done
+        assert !paired_clocks(s, path.source)
+        let last = sample_rtp(4, 6000, true, [0x7cu8, 0x45, 1])
+        let now = t + 40 * MS
+        assert ingest(mut path, mut b, l, last, .Video, now) is .Done
+        assert paired_clocks(s, path.source)
+        assert send_report(mut s, mut q, mut path.source, mut b, l, now, true) == ""
+        let audio = (rate / 50).to_u32() + (if split { 0u32 } else { 1024u32 })
+        expect_pair(mut q, mut b, now, 2444, audio)
+        clear_frame(mut path.frame, mut b)
+        let late = sample_rtp(5, 6100, true, [0x41u8, 128])
+        assert ingest(mut path, mut b, l, late, .Video, now + 300 * MS) is .Done
+        let more = arrival_audio(4, 1200, true, [0u8, 16, 0, 8, 1])
+        assert ingest(mut path, mut b, l, more, .Audio, now + 500 * MS) is .Done
+        close_queue(move q, mut b, now)
+        let next = report_session()
+        let fresh = new_queue(l)
+        assert send_report(mut next, mut fresh, mut path.source, mut b, l, now + SECOND, true) == ""
+        expect_pair(mut fresh, mut b, now + SECOND, 92_444, audio + rate.to_u32())
+        close_frames(move path, mut b)
+        close_queue(move fresh, mut b, now + SECOND)
+        assert b.refs == 0 && b.total == 0
+    }
+}
+
+test "arrival clocks stop after twelve pictures without a keyframe" {
+    provide { std.sys.Clock.Test } {
+        let l = arrival_limits()
+        let b = Budget {}
+        let path = new_path(l, Publication {})
+        describe_arrival(mut path.source, 1, 48_000)
+        let s = report_session()
+        let q = new_queue(l)
+        let sound = arrival_audio(1, 0, true, [0u8, 16, 0, 8, 1])
+        assert ingest(mut path, mut b, l, sound, .Audio, 0) is .Done
+        clear_frame(mut path.audio, mut b)
+        for n in 1u64..14 {
+            let video = sample_rtp(n.to_u16(), n.to_u32(), true, [0x41u8, 128])
+            assert ingest(mut path, mut b, l, video, .Video, n * MS) is .Done
+            assert paired_clocks(s, path.source) == (n >= 12)
+            clear_frame(mut path.frame, mut b)
+        }
+        assert send_report(mut s, mut q, mut path.source, mut b, l, 13 * MS, true) == ""
+        expect_pair(mut q, mut b, 13 * MS, 102, 1648)
+        close_frames(move path, mut b)
+        close_queue(move q, mut b, 13 * MS)
+        assert b.refs == 0 && b.total == 0
+    }
+}
+
+test "arrival clocks keep SR feedback on both tracks and reset on replacement" {
+    provide { std.sys.Clock.Test } {
+        let l = arrival_limits()
+        let b = Budget {}
+        let path = new_path(l, Publication {})
+        describe_arrival(mut path.source, 1, 48_000)
+        let source = report_session()
+        source.stage = .Recording
+        let s = report_session()
+        let q = new_queue(l)
+        let video = rtcp_sr(0x10203040, 100 * SECOND, 9, 1, 2)
+        let audio = rtcp_sr(55, 120 * SECOND, 13, 1, 2)
+        assert report_received(mut path.source, mut source, .VideoReport, video, SECOND) == ""
+        assert report_received(mut path.source, mut source, .AudioReport, audio, SECOND) == ""
+        assert report_received(mut path.source, mut source, .VideoReport, audio, SECOND) == "invalid_rtcp"
+        assert report_received(mut path.source, mut source, .AudioReport, video, SECOND) == "invalid_rtcp"
+        assert !paired_clocks(s, path.source)
+
+        let key = sample_rtp(1, 150, true, [0x65u8, 128])
+        let limit = l.process_bytes
+        l.process_bytes = 0
+        assert ingest(mut path, mut b, l, key, .Video, SECOND) is .Pressure(_)
+        l.process_bytes = limit
+        assert ingest(mut path, mut b, l, key, .Video, SECOND + MS) is .Done
+        clear_frame(mut path.frame, mut b)
+        let next = sample_rtp(2, 160, true, [0x41u8, 128])
+        assert ingest(mut path, mut b, l, next, .Video, SECOND + 2 * MS) is .Done
+        clear_frame(mut path.frame, mut b)
+        let sound = arrival_audio(1, 250, true, [0u8, 16, 0, 8, 1])
+        assert ingest(mut path, mut b, l, sound, .Audio, SECOND + 10 * MS) is .Done
+        clear_frame(mut path.audio, mut b)
+        assert paired_clocks(s, path.source)
+        video.put_u32_be(8, 40)
+        audio.put_u32_be(8, 50)
+        assert report_received(mut path.source, mut source, .VideoReport, video, 2 * SECOND) == ""
+        assert report_received(mut path.source, mut source, .AudioReport, audio, 2 * SECOND) == ""
+        let now = 3 * SECOND
+        assert send_report(mut s, mut q, mut path.source, mut b, l, now, true) == ""
+        expect_pair(mut q, mut b, now, 180_150, 96_794)
+        assert send_report(mut source, mut q, mut path.source, mut b, l, now, true) == ""
+        for sender in [0x10203040u32, 55] {
+            if q.slots[q.head] is .Some(item) {
+                item.packet.body.with { rr =>
+                    assert rr.view_of()[1] == 201
+                    assert std.bytes.load_u32_be(rr, 8) == sender
+                    assert std.bytes.load_u32_be(rr, 24) == (if sender == 55 { 50u32 } else { 40u32 }) << 16
+                    assert std.bytes.load_u32_be(rr, 28) == 65536
+                }
+            } else { assert false }
+            pop_queue(mut q, mut b, now)
+        }
+        describe_arrival(mut path.source, 2, 44_100)
+        assert !paired_clocks(s, path.source)
+        assert send_report(mut source, mut q, mut path.source, mut b, l, now, true) == ""
+        assert q.count == 0
+        describe_arrival(mut path.source, 3, 0)
+        assert report_received(mut path.source, mut source, .VideoReport, video, now) == ""
+        assert path.source.input.mapping.is_some()
+        close_frames(move path, mut b)
+        close_queue(move q, mut b, now)
+        assert b.refs == 0 && b.total == 0
+    }
+}
