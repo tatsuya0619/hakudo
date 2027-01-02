@@ -209,7 +209,8 @@ priv fn transmit(fd: std.os.Fd, p: Pending, offset: u64) -> Result<u64, std.sys.
 
 priv fn flush(fd: std.os.Fd, mut tls: Tls, mut q: Queue, mut b: Budget, l: Limits, batch: [u8]) -> str
     needs { OpenSsl, std.sys.Net, std.sys.Clock } {
-    let limit = q.sent + TURN_BYTES
+    let start = q.sent
+    let limit = start + TURN_BYTES
     for _i in 0u64..TURN_PACKETS {
         if q.count == 0 || q.sent >= limit { break }
         let now = std.sys.Clock.now()
@@ -217,13 +218,12 @@ priv fn flush(fd: std.os.Fd, mut tls: Tls, mut q: Queue, mut b: Budget, l: Limit
         if now >= p.since + l.queue_ns { return "queue_timeout" }
         if tls.handle is .Some(handle) {
             let rc = if batch.len == 0 { transmit_tls(handle, p, q.offset) }
-                else { OpenSsl.write(handle, batch, b"") }
+                else { OpenSsl.write(handle, batch[q.sent - start..], b"") }
             if rc == WANT_READ { tls.step = .WriteOnRead; break }
             if rc == WANT_WRITE { tls.step = .WriteOnWrite; break }
             if rc <= 0 { return "tls_write" }
             tls.step = .Ready
             advance(mut q, mut b, rc.to_u64(), now)
-            if batch.len != 0 { break }
             continue
         }
         let result = if batch.len == 0 { transmit(fd, p, q.offset) }

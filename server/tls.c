@@ -68,6 +68,7 @@ SSL_CTX *hakudo_tls_context(const uint8_t *cert, size_t cert_len,
         SSL_CTX_set_verify_depth(ctx, 0);
         SSL_CTX_set_max_cert_list(ctx, 16384);
         SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+        SSL_CTX_set_mode(ctx, SSL_MODE_RELEASE_BUFFERS);
     }
     EVP_PKEY_free(pk);
     X509_free(leaf);

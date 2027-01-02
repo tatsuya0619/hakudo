@@ -18,6 +18,15 @@ from host import BINARY, entries, relay, wait_for
 from wire import KEY, SDP, Client, block, rtp
 
 
+def fragmented_idrs(frames):
+    # Cross two TLS record boundaries per frame and distinguish every fragment.
+    return [
+        rtp(frame * 32 + i, bytes([0x7C, 0x85 if i == 1 else 0x45 if i == 32 else 5, 0x80, frame, i])
+            + bytes(1173), timestamp=3000 * (frame + 1), marker=i == 32, ssrc=101)
+        for frame in range(frames) for i in range(1, 33)
+    ]
+
+
 class ProtectedAccess(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -69,6 +78,23 @@ class ProtectedAccess(unittest.TestCase):
         self.assertEqual(headers, {"cseq": str(peer.cseq), "content-length": "0"})
         self.assertEqual(data, b"")
         self.assertEqual(peer.file.read(1), b"")
+
+    def test_disposable_setup_requires_a_new_directory_and_matches_the_requested_ip(self):
+        keys = self.root / "keys"
+        cli = [sys.executable, "-B", Path(__file__).with_name("credentials.py"), keys, "--ip"]
+
+        def run(ip):
+            return subprocess.run([*cli, ip], capture_output=True, timeout=10).returncode
+
+        self.assertEqual(run("0.0.0.0"), 2)
+        self.assertFalse(keys.exists())
+        self.assertEqual(run("192.168.1.42"), 0)
+        self.assertEqual(keys.stat().st_mode & 0o077, 0)
+        original = fingerprint(keys, "publisher")
+        self.assertIn(f"1 /live publish {original}", (keys / "grants.txt").read_text())
+        self.assertEqual(run("127.0.0.1"), 2)
+        self.assertEqual(fingerprint(keys, "publisher"), original)
+        self.rejected(*flags(keys))  # These flags use loopback, outside the certificate's IP SAN.
 
     def test_no_partial_configuration_or_plaintext_fallback(self):
         for pos in range(0, len(self.args), 2):
@@ -206,11 +232,11 @@ class ProtectedAccess(unittest.TestCase):
         old = self.client("viewer", rcvbuf=4096).play()
         other = self.client("viewer", path="/hall/west").publish()
         reader = self.client("publisher", path="/hall/west").play()
-        packets = [rtp(n, KEY + bytes(1186)) for n in range(1, 251)]
+        packets = fragmented_idrs(10)
         source.send(*packets)
         other.send(rtp(1, KEY + b"other"))
         reader.expect(rtp(1, KEY + b"other"))
-        first = self.health(source, 11, 250)
+        first = self.health(source, 11, 10)
         self.health(other, 29, 1)
         source.call("TEARDOWN")
         self.assertEqual(wait_for(self.directory, "source_end")["gen"], first)
@@ -287,11 +313,7 @@ class ProtectedAccess(unittest.TestCase):
         readers = [self.client("viewer", channel=n).play() for n in (2, 254)]
         sr = struct.pack("!BBHIIIIII", 128, 200, 6, 101, 21, 456, 789, 1, 2)
         source.socket.sendall(block(7, sr))
-        packets = [
-            rtp(n, bytes([0x7C, 0x85 if n == 1 else 0x45 if n == 32 else 5, 0x80]) + bytes(1175),
-                timestamp=3000, marker=n == 32, ssrc=101)
-            for n in range(1, 33)
-        ]
+        packets = fragmented_idrs(1)
         source.send(*packets)
         for reader in readers:
             reader.expect(*packets)
