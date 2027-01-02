@@ -7,7 +7,9 @@ import re
 import sys
 import tempfile
 import time
+from collections import Counter
 from contextlib import ExitStack, contextmanager
+from itertools import pairwise
 from pathlib import Path
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
@@ -37,7 +39,7 @@ def upstream(args):
     from phase2.run import server
 
     directory.mkdir()
-    with server(args.mediamtx.resolve(), directory) as (address, _):
+    with server(args.mediamtx.resolve(), directory, use_absolute_timestamp=args.absolute_timestamps) as (address, _):
         yield f"rtsp://{address}/live"
 
 
@@ -51,54 +53,36 @@ def wait_frames(source, progress, minimum):
     raise RuntimeError(f"publisher did not reach frame {minimum}, see publisher.log")
 
 
-def decoded(directory, seconds):
+def decoded(directory, seconds, viewer):
     try:
-        return analyze(directory, seconds + JOIN, RATE, mono=False, viewer="ffmpeg")
-    except ValueError as error:
-        return {"error": str(error)}
+        result = analyze(directory, seconds + JOIN, RATE, mono=False, viewer=viewer)
+    except (OSError, ValueError) as error:
+        result = {"error": str(error)}
+
+    # A bad marker offset and a reversal during playback are different failures.
+    try:
+        audio = (directory / "audio.log").read_text()
+        stamps = re.findall(r"^frame:.*pts_time:(\S+)", audio, re.M)
+        times = (None if t == "NOPTS" else float(t) for t in stamps)
+        steps = Counter(round((b - a) * 1_000_000) for a, b in pairwise(times) if a is not None and b is not None)
+    except (OSError, ValueError, OverflowError):
+        return result
+    if steps:
+        result["audio_interval_us"] = {
+            "min": min(steps), "max": max(steps),
+            "non_increasing": sum(n for t, n in steps.items() if t <= 0),
+        }
+        result["audio_step_counts_us"] = dict(sorted(steps.items()))
+    if viewer == "ffmpeg":
+        try:
+            log = (directory / "ffmpeg.log").read_text(errors="replace")
+        except OSError:
+            return result
+        result["dts_warnings"] = log.count("non monotonically increasing dts")
+    return result
 
 
-def trial(args, keys):
-    directory = args.output
-    options = ["--health-ms", 1000, "--rtcp-ms", 1000]
-    if keys:
-        issue(keys)
-        (keys / "grants.txt").write_text(f"1 /live view {fingerprint(keys, 'viewer')}\n")
-        options.extend(flags(keys))
-
-    warmup = 10 if args.mediamtx and not args.early_join else JOIN
-    low_delay = args.mediamtx is not None and not args.publisher_defaults
-    duration = warmup + JOIN + args.seconds
-    progress = directory / "progress.log"
-    with upstream(args) as url, progress.open("wb") as output:
-        pulls = directory / "pulls.txt"
-        pulls.write_text(f"/live {url}\n")
-        publish = [
-            *encoder(duration, RATE, realtime=True),
-            *(["-tune", "zerolatency", "-muxdelay", "0"] if low_delay else []),
-            "-f", "rtsp", "-rtsp_transport", "tcp", url,
-        ]
-        with client(directory, publish, output, log_name="publisher.log") as source:
-            wait_frames(source, progress, 1)
-            with relay(args.binary, directory, "--pulls", pulls, *options) as (port, _):
-                wait_for(directory, "pull_live")
-                mid_gop = (warmup + JOIN // 2) * FPS
-                wait_frames(source, progress, mid_gop)
-                scheme = "rtsps" if keys else "rtsp"
-                view = viewer_command(args, keys, f"{scheme}://127.0.0.1:{port}/live")
-                with ExitStack() as clients:
-                    viewer = clients.enter_context(client(directory, view))
-                    if args.mediamtx:
-                        direct = directory / "direct"
-                        direct.mkdir()
-                        control = clients.enter_context(client(direct, viewer_command(args, None, url)))
-                    if source.wait(timeout=args.seconds + 10):
-                        raise RuntimeError("publisher failed, see publisher.log")
-                    if viewer.wait(timeout=10):
-                        raise RuntimeError("viewer failed, see ffmpeg.log")
-                    if args.mediamtx and control.wait(timeout=10):
-                        raise RuntimeError("direct viewer failed, see direct/ffmpeg.log")
-
+def check_relay(directory):
     [live] = entries(directory, "pull_live")
     [source_end] = entries(directory, "source_end")
     errors = ("missing", "audio_missing", "damaged", "audio_damaged", "incomplete", "audio_incomplete")
@@ -107,16 +91,77 @@ def trial(args, keys):
     [viewer] = [row for row in entries(directory, "closed") if row["state"] == "Stage.Playing"]
     if viewer["reason"] != "source_end" or int(viewer["skipped"]) or int(viewer["audio_skipped"]):
         raise RuntimeError(f"viewer left early or skipped media: {viewer}")
+
+
+def trial(args, scratch):
+    directory = args.output
+    keys = scratch if args.tls else None
+    options = ["--health-ms", 1000, "--rtcp-ms", args.rtcp_ms]
+    if keys:
+        issue(keys)
+        (keys / "grants.txt").write_text(f"1 /live view {fingerprint(keys, 'viewer')}\n")
+        options.extend(flags(keys))
+
+    # The empty name keeps the single-relay logs in the output directory.
+    relays = {"": (args.binary, args.arrival_clock)}
+    if args.compare_with:
+        relays = {
+            "previous": (args.compare_with, False),
+            "sender": (args.binary, False),
+            "arrival": (args.binary, True),
+        }
+    warmup = 10 if args.mediamtx and not args.early_join else JOIN
+    low_delay = args.mediamtx is not None and not args.publisher_defaults
+    duration = warmup + JOIN + args.seconds
+    progress = directory / "progress.log"
+    with upstream(args) as url, progress.open("wb") as output:
+        publish = [
+            *encoder(duration, RATE, realtime=True),
+            *(["-tune", "zerolatency", "-muxdelay", "0"] if low_delay else []),
+            "-f", "rtsp", "-rtsp_transport", "tcp", url,
+        ]
+        with client(directory, publish, output, log_name="publisher.log") as source, ExitStack() as stack:
+            wait_frames(source, progress, 1)
+            commands = {}
+            for name, (binary, arrival) in relays.items():
+                pulls = scratch / f"{name or 'pulls'}.txt"
+                option = " clock=arrival" if arrival else ""
+                pulls.write_text(f"/live {url}{option}\n")
+                port, _ = stack.enter_context(relay(binary, directory / name, "--pulls", pulls, *options))
+                scheme = "rtsps" if keys else "rtsp"
+                commands[name] = viewer_command(args, keys, f"{scheme}://127.0.0.1:{port}/live")
+            if args.mediamtx:
+                (directory / "direct").mkdir()
+                commands["direct"] = viewer_command(args, None, url)
+            for name in relays:
+                wait_for(directory / name, "pull_live")
+            wait_frames(source, progress, (warmup + JOIN // 2) * FPS)
+            viewers = {name: stack.enter_context(client(directory / name, cmd)) for name, cmd in commands.items()}
+            if source.wait(timeout=args.seconds + 10):
+                raise RuntimeError("publisher failed, see publisher.log")
+            for name, viewer in viewers.items():
+                if viewer.wait(timeout=max(10, args.seconds * 0.06)):
+                    raise RuntimeError(f"viewer failed, see {directory / name / (args.viewer + '.log')}")
+
+    for name in relays:
+        check_relay(directory / name)
     result = {
         "upstream": "mediamtx" if args.mediamtx else "hakudo",
         "low_delay": low_delay,
+        "absolute_timestamps": args.absolute_timestamps,
+        "rtcp_ms": args.rtcp_ms,
+        "viewer": args.viewer,
         "tls": args.tls,
         "duration_s": duration,
         "expected_join_s": warmup + JOIN,
-        **decoded(directory, args.seconds),
     }
-    if args.mediamtx:
-        result["direct"] = decoded(direct, args.seconds)
+    for name in commands:
+        row = decoded(directory / name, args.seconds, args.viewer)
+        if name:
+            result[name] = row
+        else:
+            result["clock"] = "arrival" if args.arrival_clock else "sender"
+            result.update(row)
     return result
 
 
@@ -129,19 +174,30 @@ def main():
     parser.add_argument("--mediamtx", type=Path, help="also decode directly from the Phase 2 macOS source")
     parser.add_argument("--early-join", action="store_true", help="start both viewers at second 3 instead of 11")
     parser.add_argument("--publisher-defaults", action="store_true", help="omit -tune zerolatency and -muxdelay 0 for MediaMTX")
-    parser.set_defaults(viewer="ffmpeg")
+    parser.add_argument("--absolute-timestamps", action="store_true", help="enable useAbsoluteTimestamp on MediaMTX")
+    clocks = parser.add_mutually_exclusive_group()
+    clocks.add_argument("--arrival-clock", action="store_true", help="estimate A/V timing on the pulled path")
+    clocks.add_argument("--compare-with", type=Path, help="decode with a previous binary and both current clocks")
+    parser.add_argument("--rtcp-ms", type=int, default=1000, help="downstream SR interval, 10000 for the server default")
+    parser.add_argument("--viewer", choices=("ffmpeg", "ffplay"), default="ffmpeg")
+    parser.set_defaults(sync="audio")
     args = parser.parse_args()
     if args.seconds < 8:
         parser.error("--seconds must be at least 8")
-    if (args.early_join or args.publisher_defaults) and not args.mediamtx:
-        parser.error("--early-join and --publisher-defaults require --mediamtx")
+    if not 1 <= args.rtcp_ms <= 60000:
+        parser.error("--rtcp-ms must be between 1 and 60000")
+    if (args.early_join or args.publisher_defaults or args.absolute_timestamps) and not args.mediamtx:
+        parser.error("--early-join, --publisher-defaults and --absolute-timestamps require --mediamtx")
+    if args.compare_with and not args.mediamtx:
+        parser.error("--compare-with requires --mediamtx")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as tmp:
-        result = trial(args, Path(tmp).resolve() if args.tls else None)
+        result = trial(args, Path(tmp).resolve())
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(result)
-    if "error" in result or "error" in result.get("direct", {}):
+    viewers = ("previous", "sender", "arrival", "direct")
+    if "error" in result or any("error" in result.get(name, {}) for name in viewers):
         raise RuntimeError("playback missed the sync criteria, see result.json")
 
 

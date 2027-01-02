@@ -1,0 +1,435 @@
+[
+  {
+    "publisher": "defaults",
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "join_s": 4,
+    "seconds": 24,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"-422438": 1, "-13625": 1, "21333": 748, "21334": 374},
+      "dts_warnings": 21,
+      "error": "timestamp gap at audio.log frame 434 (10.503896 to 10.081458)"
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21333": 748, "21334": 374, "21375": 1, "21396": 1},
+      "dts_warnings": 0,
+      "error": "unexpected tone before the first complete flash"
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21333": 747, "21334": 375, "21375": 1, "21395": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 43.778,
+      "offsets_us": [
+        43770, 43770, 43770, 43770, 43770, 43770, 43770, 43770, 43770, 43778, 43778, 43778,
+        43778, 43778, 43778, 43778, 43778, 43778, 43778, 43775, 43775, 43775, 43775
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1158,
+      "audio_step_counts_us": {"-13687": 1, "21333": 770, "21334": 385, "21354": 1},
+      "dts_warnings": 1,
+      "error": "timestamp gap at audio.log frame 500 (10.859833 to 10.846146)"
+    }
+  },
+  {
+    "publisher": "defaults",
+    "absolute_timestamps": false,
+    "viewer": "ffplay",
+    "join_s": 4,
+    "seconds": 24,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"-432792": 1, "-14437": 1, "21333": 748, "21334": 374},
+      "error": "timestamp gap at audio.log frame 434 (10.528125 to 10.095333)"
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21333": 749, "21334": 373, "21396": 2},
+      "error": "unexpected tone before the first complete flash"
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21333": 747, "21334": 375, "21375": 2},
+      "max_abs_ms": 50.475,
+      "offsets_us": [
+        50475, 50475, 50475, 50475, 50475, 50475, 50475, 50475, 50475, 50461, 50461, 50461,
+        50461, 50461, 50461, 50461, 50461, 50461, 50461, 50447, 50447, 50447, 50447
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1158,
+      "audio_step_counts_us": {"-14479": 1, "21333": 771, "21334": 385},
+      "error": "timestamp gap at audio.log frame 500 (10.874458 to 10.859979)"
+    }
+  },
+  {
+    "publisher": "low-delay",
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "join_s": 4,
+    "seconds": 24,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"19604": 1, "19666": 1, "21333": 747, "21334": 375},
+      "dts_warnings": 0,
+      "max_abs_ms": 23.68,
+      "offsets_us": [
+        23098, 23099, 23098, 23098, 23098, 23098, 23098, 23098, 23098, 23680, 23680, 23680,
+        23680, 23680, 23680, 23680, 23680, 23680, 23680, 21959, 21959, 21959, 21959
+      ]
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"19625": 1, "21333": 748, "21334": 374, "21937": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 23.664,
+      "offsets_us": [
+        23115, 23115, 23115, 23115, 23115, 23115, 23115, 23115, 23115, 23664, 23664, 23664,
+        23664, 23664, 23664, 23664, 23664, 23664, 23664, 21900, 21900, 21900, 21900
+      ]
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21333": 747, "21334": 375, "21375": 1, "21395": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 5.088,
+      "offsets_us": [
+        -5074, -5074, -5074, -5074, -5074, -5074, -5074, -5074, -5074, -5088, -5088, -5088,
+        -5088, -5088, -5088, -5088, -5088, -5088, -5088, -5069, -5069, -5069, -5069
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1167,
+      "audio_step_counts_us": {"19667": 1, "20104": 1, "21333": 776, "21334": 388},
+      "dts_warnings": 0,
+      "max_abs_ms": 23.617,
+      "offsets_us": [
+        22479, 22479, 22479, 22479, 22479, 22479, 22479, 22479, 22479, 21250, 23617, 23617,
+        23617, 23617, 23617, 23617, 23617, 23617, 23617, 21950, 21950, 21950, 21950
+      ]
+    }
+  },
+  {
+    "publisher": "low-delay",
+    "absolute_timestamps": false,
+    "viewer": "ffplay",
+    "join_s": 4,
+    "seconds": 24,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"12396": 1, "21333": 748, "21334": 374, "21395": 1},
+      "error": "timestamp gap at audio.log frame 428 (9.986896 to 9.999292)"
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"19334": 1, "19354": 1, "19375": 1, "20937": 1, "21333": 746, "21334": 373, "22500": 1},
+      "max_abs_ms": 29.392,
+      "offsets_us": [
+        29392, 29392, 29392, 29392, 29392, 29392, 29392, 29392, 29392, 25378, 22992, 22992,
+        22992, 22992, 22992, 22992, 22992, 22992, 22992, 22992, 24114, 24114, 24114
+      ]
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21333": 748, "21334": 374, "21375": 1, "21396": 1},
+      "max_abs_ms": 1.049,
+      "offsets_us": [
+        -1046, -1046, -1046, -1046, -1046, -1046, -1046, -1046, -1046, -1049, -1049, -1049,
+        -1049, -1049, -1049, -1049, -1049, -1049, -1049, -1041, -1041, -1041, -1041
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1164,
+      "audio_step_counts_us": {"16313": 1, "21333": 775, "21334": 387},
+      "error": "timestamp gap at audio.log frame 469 (10.066812 to 10.083125)"
+    }
+  },
+  {
+    "publisher": "defaults",
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "join_s": 12,
+    "seconds": 24,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"-4729": 1, "21333": 749, "21334": 375, "21396": 1},
+      "dts_warnings": 1,
+      "error": "timestamp gap at audio.log frame 436 (10.094458 to 10.089729)"
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"17333": 2, "17334": 1, "17354": 1, "17395": 1, "19042": 1, "21333": 746, "21334": 374},
+      "dts_warnings": 0,
+      "error": "unexpected tone before the first complete flash"
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"21333": 749, "21334": 375, "21375": 1, "21395": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 49.648,
+      "offsets_us": [
+        49643, 49643, 49643, 49643, 49643, 49643, 49643, 49643, 49643, 49640, 49640, 49640,
+        49640, 49640, 49640, 49640, 49640, 49640, 49640, 49648, 49648, 49648, 49648
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1160,
+      "audio_step_counts_us": {"21312": 1, "21333": 772, "21334": 386},
+      "dts_warnings": 0,
+      "error": "unexpected tone before the first complete flash"
+    }
+  },
+  {
+    "publisher": "defaults",
+    "absolute_timestamps": true,
+    "viewer": "ffmpeg",
+    "join_s": 12,
+    "seconds": 24,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"21333": 750, "21334": 374, "21354": 1, "21417": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 0.048,
+      "offsets_us": [
+        48, 48, 48, 48, 48, 48, 48, 48, 48, 2, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 40, 40, 40, 40
+      ]
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"21333": 750, "21334": 374, "21396": 2},
+      "dts_warnings": 0,
+      "max_abs_ms": 0.031,
+      "offsets_us": [
+        6, 6, 6, 6, 6, 6, 6, 6, 6, 24, 23, 23,
+        23, 23, 23, 23, 23, 23, 23, 31, 31, 31, 31
+      ]
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"21333": 750, "21334": 374, "21375": 1, "21396": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 48.266,
+      "offsets_us": [
+        48249, 48249, 48249, 48249, 48249, 48249, 48249, 48249, 48249, 48266, 48266, 48266,
+        48266, 48266, 48266, 48266, 48266, 48266, 48266, 48253, 48253, 48253, 48253
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1160,
+      "audio_step_counts_us": {"21333": 773, "21334": 386},
+      "dts_warnings": 0,
+      "error": "timestamp gap at video.log frame 1 (0.933333 to 1.101578)"
+    }
+  },
+  {
+    "publisher": "defaults",
+    "absolute_timestamps": true,
+    "viewer": "ffplay",
+    "join_s": 12,
+    "seconds": 24,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"21333": 749, "21334": 375, "21375": 1, "21396": 1},
+      "max_abs_ms": 0.022,
+      "offsets_us": [
+        18, 18, 18, 18, 18, 18, 18, 18, 18, 15, 15, 15,
+        15, 15, 15, 15, 15, 15, 15, 22, 22, 22, 22
+      ]
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"21333": 749, "21334": 375, "21374": 1, "21417": 1},
+      "max_abs_ms": 0.05,
+      "offsets_us": [
+        25, 25, 25, 25, 25, 25, 25, 25, 25, 22, 22, 22,
+        22, 22, 22, 22, 22, 22, 22, 50, 50, 50, 50
+      ]
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1127,
+      "audio_step_counts_us": {"21333": 749, "21334": 375, "21375": 1, "21396": 1},
+      "max_abs_ms": 47.499,
+      "offsets_us": [
+        47491, 47491, 47491, 47491, 47491, 47491, 47491, 47491, 47491, 47499, 47499, 47499,
+        47499, 47499, 47499, 47499, 47499, 47499, 47499, 47484, 47484, 47484, 47484
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1160,
+      "audio_step_counts_us": {"21312": 1, "21333": 771, "21334": 386, "21354": 1},
+      "error": "timestamp gap at video.log frame 1 (0.9 to 1.094867)"
+    }
+  },
+  {
+    "publisher": "defaults",
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "join_s": 4,
+    "seconds": 24,
+    "rtcp_ms": 1000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"-428271": 1, "-12937": 1, "21312": 2, "21313": 2, "21333": 738, "21334": 371, "21354": 9},
+      "dts_warnings": 22,
+      "error": "timestamp gap at audio.log frame 340 (8.494396 to 8.066125)"
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21313": 2, "21333": 744, "21334": 370, "21354": 6, "21355": 2},
+      "dts_warnings": 0,
+      "error": "unexpected tone before the first complete flash"
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21313": 1, "21333": 745, "21334": 372, "21354": 5, "21355": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 50.651,
+      "offsets_us": [
+        50632, 50643, 50632, 50642, 50642, 50651, 50651, 50651, 50640, 50640, 50629, 50618,
+        50639, 50639, 50627, 50627, 50637, 50626, 50626, 50647, 50626, 50636, 50625
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1158,
+      "audio_step_counts_us": {"-12916": 1, "21313": 1, "21333": 771, "21334": 384},
+      "dts_warnings": 1,
+      "error": "timestamp gap at audio.log frame 500 (10.850354 to 10.837438)"
+    }
+  },
+  {
+    "publisher": "low-delay",
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "join_s": 4,
+    "seconds": 24,
+    "rtcp_ms": 1000,
+    "previous": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"11834": 1, "21313": 2, "21333": 747, "21334": 366, "21354": 4, "21355": 4},
+      "dts_warnings": 0,
+      "error": "timestamp gap at audio.log frame 334 (8.007583 to 8.019417)"
+    },
+    "sender": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"19312": 1, "19333": 1, "19334": 1, "19354": 1, "20021": 1, "21312": 2, "21333": 738, "21334": 371, "21354": 7, "21355": 1},
+      "dts_warnings": 0,
+      "max_abs_ms": 31.407,
+      "offsets_us": [
+        31397, 31397, 31407, 31407, 31375, 31385, 31406, 27385, 23394, 22081, 22091, 22091,
+        22091, 22080, 22101, 22090, 22090, 22079, 22100, 22100, 22057, 22078, 22099
+      ]
+    },
+    "arrival": {
+      "video_frames": 720,
+      "audio_frames": 1125,
+      "audio_step_counts_us": {"21313": 1, "21333": 743, "21334": 373, "21354": 7},
+      "dts_warnings": 0,
+      "max_abs_ms": 8.411,
+      "offsets_us": [
+        -8397, -8376, -8387, -8398, -8377, -8377, -8389, -8400, -8400, -8400, -8411, -8391,
+        -8391, -8381, -8381, -8392, -8403, -8371, -8403, -8393, -8393, -8404, -8383
+      ]
+    },
+    "direct": {
+      "video_frames": 720,
+      "audio_frames": 1166,
+      "audio_step_counts_us": {"18500": 1, "21333": 776, "21334": 388},
+      "dts_warnings": 0,
+      "max_abs_ms": 24.933,
+      "offsets_us": [
+        24933, 24933, 24933, 24933, 24933, 24933, 24933, 24933, 24933, 22100, 22089, 22089,
+        22089, 22089, 22089, 22089, 22089, 22089, 22089, 22089, 22100, 22100, 22100
+      ]
+    }
+  },
+  {
+    "publisher": "defaults",
+    "absolute_timestamps": false,
+    "viewer": "ffmpeg",
+    "join_s": 4,
+    "seconds": 75,
+    "rtcp_ms": 10000,
+    "previous": {
+      "video_frames": 2250,
+      "audio_frames": 3514,
+      "audio_step_counts_us": {"-424062": 1, "-18563": 1, "21333": 2338, "21334": 1168, "21375": 3, "21396": 2},
+      "dts_warnings": 21,
+      "error": "timestamp gap at video.log frame 278 (9.840356 to 9.868544)"
+    },
+    "sender": {
+      "video_frames": 2250,
+      "audio_frames": 3514,
+      "audio_step_counts_us": {"21333": 2338, "21334": 1168, "21375": 4, "21396": 3},
+      "dts_warnings": 0,
+      "error": "unexpected tone before the first complete flash"
+    },
+    "arrival": {
+      "video_frames": 2250,
+      "audio_frames": 3514,
+      "audio_step_counts_us": {"21333": 2338, "21334": 1168, "21375": 4, "21396": 3},
+      "dts_warnings": 0,
+      "max_abs_ms": 46.969,
+      "offsets_us": [
+        46959, 46959, 46959, 46959, 46959, 46959, 46959, 46959, 46959, 46955, 46955, 46955,
+        46955, 46955, 46955, 46955, 46955, 46955, 46955, 46963, 46963, 46963, 46963, 46963,
+        46963, 46963, 46963, 46963, 46963, 46969, 46969, 46969, 46969, 46969, 46969, 46969,
+        46969, 46969, 46969, 46967, 46967, 46967, 46967, 46967, 46967, 46967, 46967, 46967,
+        46967, 46964, 46964, 46964, 46964, 46964, 46964, 46964, 46964, 46964, 46964, 46950,
+        46950, 46950, 46950, 46950, 46950, 46950, 46950, 46950, 46950, 46957, 46957, 46957,
+        46957, 46957
+      ]
+    },
+    "direct": {
+      "video_frames": 2250,
+      "audio_frames": 3547,
+      "audio_step_counts_us": {"-18625": 1, "21333": 2364, "21334": 1181},
+      "dts_warnings": 1,
+      "error": "timestamp gap at audio.log frame 500 (10.83925 to 10.820625)"
+    }
+  }
+]
