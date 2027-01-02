@@ -59,7 +59,7 @@ priv fn usage() -> str {
     text.push("Both must be positive and at most 1 GiB. The path limit cannot exceed the process limit.\n")
     text.push("--health-ms logs per-stream health to stdout. Use 0 to disable or at least 100 ms.\n")
     text.push("Three health intervals must be shorter than --publisher-ms.\n")
-    text.push("On macOS, --resync 1 skips unsent frames and resumes at the next IDR when possible.\n")
+    text.push("On macOS, --resync 1 skips unsent frames and resumes at the next IDR or CRA when possible.\n")
     text
 }
 

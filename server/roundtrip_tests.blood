@@ -84,3 +84,25 @@ test "SDP normalizes publisher metadata and preserves both payload types" (seed:
         assert audio.track == (if audio_first { 0u8 } else { 1u8 })
     }
 }
+
+@tag("roundtrip")
+test "H265 complete singles and fragmented pictures agree across sequence wrap" (seed: u64, mut t: std.Tape) {
+    let .Ok(offer) = parse_sdp(x265_sdp()) else { assert false; return }
+    let types = [0u8, 1, 6, 7, 8, 9, 19, 20, 21]
+    let kind = types[t.pick(9)]
+    let stamp = t.pick(4294967296).to_u32()
+    let seq = if t.pick(2) == 0 { 65535u64 } else { t.pick(65536) }
+    let first = 128u8 | t.pick(128).to_u8()
+    let packet = sample_rtp(seq.to_u16(), stamp, true, [kind << 1, 1, first, seed.to_u8()])
+    let whole = rtp_state()
+    let expected = rtp_packet(mut whole, packet, 96, offer.config, 1)
+    assert expected.kind is .Include && expected.end
+    let head = sample_rtp(seq.to_u16(), stamp, false, [98u8, 1, 128 | kind, first])
+    let tail = sample_rtp((seq + 1).to_u16(), stamp, true, [98u8, 1, 64 | kind, seed.to_u8()])
+    let state = rtp_state()
+    let start = rtp_packet(mut state, head, 96, offer.config, 1)
+    let end = rtp_packet(mut state, tail, 96, offer.config, 2)
+    assert start.kind is .Include && start.start && !start.end && !random_access(start.picture)
+    assert end.kind is .Include && !end.start && end.end && end.gap == 0 && end.timestamp == stamp
+    assert end.picture == expected.picture
+}

@@ -139,7 +139,7 @@ test "unsupported ANNOUNCE inputs produce fixed private reasons and the same pub
     expect_rejection(source.replace("m=video", "m=audio"), mime, "unsupported_audio")
     expect_rejection("${source}m=audio 0 RTP/AVP 97\r\n", mime, "unsupported_audio")
     expect_rejection("${source}m=video 0 RTP/AVP 97\r\n", mime, "unsupported_tracks")
-    expect_rejection(source.replace("H264", "H265"), mime, "unsupported_codec")
+    expect_rejection(source.replace("H264", "VP9"), mime, "unsupported_codec")
     let .Ok(head) = try source.split_once("a=fmtp:") else { assert false; return }
     let vp8 = "${head.before}a=control:streamid=0\r\n".replace("H264", "VP8")
     expect_rejection(vp8, mime, "unsupported_codec")
@@ -162,7 +162,7 @@ test "an ANNOUNCE rejection drains the 415 unless its queue limit takes preceden
                 fd: move listener, token: 2, port: 0, rx: new_input(l), q: new_queue(l),
                 session: Session { until: 1000 },
             }
-            let body = publisher_sdp_fixture().replace("H264", "H265")
+            let body = publisher_sdp_fixture().replace("H264", "VP9")
             let req = announce_request(body, "application/sdp")
             p.rx.bytes.push_str(body)
             let paths: Vec<PathState> = []

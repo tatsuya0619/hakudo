@@ -1,0 +1,95 @@
+namespace hakudo
+
+priv fn h265_picture(header: u16) -> Picture {
+    match header >> 9 {
+        19 | 20 => .Idr,
+        21 => .Cra,
+        8 | 9 => .DependentLeading,
+        _ => .Regular,
+    }
+}
+
+priv fn h265_header(header: u16) -> bool {
+    header & 0x81f8 == 0 && header & 7 != 0
+}
+
+priv fn h265_parameter(expected: [u8], header: u16, data: [u8], offset: u64, last: bool) -> RtpKind {
+    let start = 2 + offset
+    let end = start + data.len
+    if end > expected.len || last != (end == expected.len)
+        || header != std.bytes.load_u16_be(expected, 0) || !data.eq(expected[start..end]) { return .Fatal }
+    .Include
+}
+
+priv fn h265_temporal_id(kind: u16, tid: u16, sets: H265Sets) -> bool {
+    if kind >= 19 { return tid == 1 }
+    let flags = sets.sps.view_of()[2]
+    if tid > 1 + ((flags >> 1) & 7).to_u16() { return false }
+    if tid == 1 { return kind < 2 || kind > 5 }
+    flags & 1 == 0 || kind == 2 || kind == 3 || kind >= 6
+}
+
+priv fn h265_part(mut frame: VideoFrame, header: u16, data: [u8], offset: u64,
+    last: bool, sets: H265Sets) -> RtpKind {
+    let kind = (header >> 9) & 63
+    if kind == 32 { return h265_parameter(sets.vps.view_of(), header, data, offset, last) }
+    if kind == 33 { return h265_parameter(sets.sps.view_of(), header, data, offset, last) }
+    if kind == 34 { return h265_parameter(sets.pps.view_of(), header, data, offset, last) }
+    if !h265_header(header) || data.len == 0 { return .Damaged }
+    if kind == 35 || kind == 39 || kind == 40 { return .Include }
+    if kind > 9 && (kind < 19 || kind > 21) { return .Fatal }
+    if offset > 0 { return .Include }
+    if !h265_temporal_id(kind, header & 7, sets) { return .Damaged }
+    video_slice(mut frame, data[0] & 128 != 0, header)
+}
+
+priv fn h265_aggregate(mut frame: VideoFrame, data: [u8], sets: H265Sets) -> RtpKind {
+    let parts = std.bytes.Reader.new(data[2..])
+    let count = 0u64
+    let tid = 7u8
+    let damaged = false
+    while parts.remaining() > 0 {
+        let .Some(n) = parts.u16_be() else { return .Fatal }
+        let .Some(nal) = parts.take(n.to_u64()) else { return .Fatal }
+        if nal.len < 2 { return .Fatal }
+        let header = std.bytes.load_u16_be(nal, 0)
+        let result = h265_part(mut frame, header, nal[2..], 0, true, sets)
+        if result is .Fatal { return .Fatal }
+        if result is .Damaged { damaged = true }
+        tid = std.num.min(tid, nal[1] & 7)
+        count += 1
+    }
+    if count < 2 || tid != data[1] || damaged { return .Damaged }
+    .Include
+}
+
+priv fn h265_payload(mut frame: VideoFrame, data: [u8], sets: H265Sets) -> RtpKind {
+    if data.len < 2 { return .Damaged }
+    let header = std.bytes.load_u16_be(data, 0)
+    if !h265_header(header) { return .Damaged }
+    let kind = header >> 9
+    if kind == 49 {
+        if data.len <= 3 { return .Damaged }
+        let nal = ((data[2] & 63).to_u16() << 9) | data[1].to_u16()
+        let .Some(offset) = fragment_offset(mut frame, nal, data[2], data.len - 3)
+            else { return .Damaged }
+        return h265_part(mut frame, nal, data[3..], offset, data[2] & 64 != 0, sets)
+    }
+    if frame.fu.is_some() { return .Damaged }
+    if kind == 48 { return h265_aggregate(mut frame, data, sets) }
+    h265_part(mut frame, header, data[2..], 0, true, sets)
+}
+
+priv fn h265_parameter_change(data: [u8], sets: H265Sets) -> bool {
+    let kind = (data[0] >> 1) & 63
+    if kind == 32 { return !data.eq(sets.vps.view_of()) }
+    if kind == 33 { return !data.eq(sets.sps.view_of()) }
+    if kind == 34 { return !data.eq(sets.pps.view_of()) }
+    if kind == 49 && data.len >= 3 {
+        let fragment = data[2] & 63
+        return fragment >= 32 && fragment <= 34
+    }
+    if kind != 48 || data.len < 2 { return false }
+    let frame = VideoFrame {}
+    h265_aggregate(mut frame, data, sets) is .Fatal
+}

@@ -261,8 +261,11 @@ priv fn read_ready(mut r: Relay, l: Limits, now: u64)
     }
 }
 
-priv fn gate_video(mut p: Peer, src: Source, now: u64) {
+priv fn gate_video(mut p: Peer, src: Source, f: Frame, now: u64) {
     if !is_reader(p.session) || p.session.video.is_none() || !p.reason.is_empty() { return }
+    if p.q.leading is .Suppress && f.picture is .DependentLeading {
+        p.session.frame = src.path.frame
+    }
     if src.await_key && p.session.stage is .Playing {
         p.session.stage = .Waiting
         p.session.wait_at = now
@@ -327,7 +330,7 @@ priv fn write_path(mut p: Peer, mut path: PathState, mut poll: std.sys.Poller, m
     l: Limits, sampled_at: u64, mut work: u64) -> bool
     needs { OpenSsl, std.sys.Net, std.sys.Clock, std.sys.Poll, std.os.Libc } {
     let now = sampled_at
-    gate_video(mut p, path.source, now)
+    gate_video(mut p, path.source, path.frame, now)
     let queued = p.q.count > 0
     let prime = is_reader(p.session) && !p.session.mapped && paired_clocks(p.session, path.source)
     if prime { p.session.report_at = now }

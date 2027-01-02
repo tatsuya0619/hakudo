@@ -2,12 +2,23 @@ namespace hakudo
 
 priv enum VideoConfig {
     H264 { sps: std.bytes.Bytes, pps: std.bytes.Bytes },
+    H265 { sets: H265Sets },
 }
 
-@derive(Copy)
-priv enum Picture { Regular, Idr }
+@derive(Copy, Eq)
+priv enum Picture { Regular, Idr, Cra, DependentLeading }
 
-priv fn random_access(picture: Picture) -> bool { picture is .Idr }
+@derive(Copy)
+priv enum LeadingPolicy { Normal, Suppress, Relay }
+
+priv fn has_dependent_leading(config: VideoConfig) -> bool {
+    match config {
+        .H264 { .. } => false,
+        .H265 { .. } => true,
+    }
+}
+
+priv fn random_access(picture: Picture) -> bool { picture is .Idr | .Cra }
 
 @derive(Copy)
 priv struct VideoFrame {
@@ -38,24 +49,30 @@ priv fn fragment_offset(mut frame: VideoFrame, header: u16, flags: u8, bytes: u6
 
 priv fn video_parameters(codec: str, rate: str, payload_type: u8, fmtp: str) -> Result<StreamSdp, SdpError> {
     let name = codec.ascii_upper_str()
-    if name != "H264" { return .Err(.Codec) }
-    if rate != "90000" { return .Err(.Invalid) }
     let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=No Name\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
     text.push("m=video 0 RTP/AVP $payload_type\r\na=control:trackID=0\r\na=rtpmap:$payload_type $name/90000\r\n")
     text.push("a=fmtp:$payload_type ")
-    let .Some(config) = h264_parameters(fmtp, mut text) else { return .Err(.Invalid) }
+    let params = match name {
+        "H264" => h264_parameters(fmtp, mut text),
+        "H265" => h265_parameters(fmtp, mut text),
+        _ => { return .Err(.Codec) },
+    }
+    if rate != "90000" { return .Err(.Invalid) }
+    let .Some(config) = move params else { return .Err(.Invalid) }
     .Ok(StreamSdp { text, payload_type, config })
 }
 
 priv fn video_payload(mut frame: VideoFrame, data: [u8], config: VideoConfig) -> RtpKind {
     match config {
         .H264 { sps, pps } => h264_payload(mut frame, data, sps.view_of(), pps.view_of()),
+        .H265 { sets } => h265_payload(mut frame, data, sets),
     }
 }
 
 priv fn parameter_change(data: [u8], config: VideoConfig) -> bool {
     match config {
         .H264 { sps, pps } => h264_parameter_change(data, sps.view_of(), pps.view_of()),
+        .H265 { sets } => h265_parameter_change(data, sets),
     }
 }
 
@@ -64,6 +81,7 @@ priv fn video_picture(config: VideoConfig, frame: VideoFrame) -> Option<Picture>
     let .Some(header) = frame.slice else { return .None }
     let picture = match config {
         .H264 { .. } => h264_picture(header),
+        .H265 { .. } => h265_picture(header),
     }
     .Some(picture)
 }

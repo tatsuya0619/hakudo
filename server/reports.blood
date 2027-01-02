@@ -29,14 +29,13 @@ priv fn observe_arrival(mut src: Source, event: RtpEvent, audio: bool) {
         src.audio.input.mapping = .Some(ClockSample { seconds: 0, fraction: 0, timestamp: end, received: now })
     } else {
         if src.input.mapping.is_some() { return }
-        // Keep the most delayed presentation time until the first IDR or picture twelve.
         let best = ClockSample { seconds: 0, fraction: 0, timestamp: event.timestamp, received: now }
         if src.epoch is .Some(previous) {
             let projected = arrival_pts(previous, VIDEO_RATE, now)
             if (event.timestamp.to_i64() - projected.to_i64()).to_i32() >= 0 { best = previous }
         }
         src.epoch = .Some(best)
-        if !random_access(event.picture) && src.frames < 12 { return }
+        if !(event.picture is .Idr) && src.frames < 12 { return }
         src.input.mapping = .Some(best)
     }
     let .Some(video) = src.input.mapping else { return }

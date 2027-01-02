@@ -31,7 +31,7 @@ priv fn health_line(src: Source, interval: u64, now: u64) -> str {
     let age = now - src.progress_at
     let state = progress_state(age, interval, src.frames)
     let msg = "event=health path_id=${src.path.path_id} gen=${src.path.owner} state=$state viewers=${src.health_viewers}"
-    msg.push(" rtp=${src.input.received} frames=${src.frames} idr=${src.idrs} missing=${src.input.lost} damaged=${src.damaged}")
+    msg.push(" rtp=${src.input.received} frames=${src.frames} idr=${src.idrs} cra=${src.cras} missing=${src.input.lost} damaged=${src.damaged}")
     msg.push(" duplicate=${src.duplicate} late=${src.late} incomplete=${src.incomplete} frame_age_ms=${age / MS}")
     msg
 }
@@ -59,7 +59,7 @@ test "the largest health counters fit in one log line" {
     let n = std.u64.MAX
     let src = Source {
         path: Publication { path_id: n, owner: n }, input: RtpState { received: n, lost: n },
-        health_viewers: n, frames: n, idrs: n, damaged: n, duplicate: n, late: n, incomplete: n,
+        health_viewers: n, frames: n, idrs: n, cras: n, damaged: n, duplicate: n, late: n, incomplete: n,
     }
     let line = health_line(src, 100 * MS, n)
     assert line.contains(" path_id=$n gen=$n ")

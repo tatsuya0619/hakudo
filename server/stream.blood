@@ -22,6 +22,7 @@ priv struct Source {
     incomplete: u64 = 0,
     frames: u64 = 0,
     idrs: u64 = 0,
+    cras: u64 = 0,
     peak: u64 = 0,
     peak_cost: u64 = 0,
     progress_at: u64 = 0,
@@ -139,6 +140,7 @@ priv fn ingest(mut path: PathState, mut b: Budget, l: Limits, data: [u8], kind: 
             path.source.frames += 1
             path.source.progress_at = now
             if event.picture is .Idr { path.source.idrs += 1 }
+            if event.picture is .Cra { path.source.cras += 1 }
         }
     }
     if event.end && path.source.clock is .Arrival {
@@ -151,6 +153,9 @@ priv fn ingest(mut path: PathState, mut b: Budget, l: Limits, data: [u8], kind: 
 
 priv fn deliver(mut s: Session, mut q: Queue, mut b: Budget, l: Limits, path: Publication, f: Frame, now: u64) -> str {
     s.frame = path.frame
+    if random_access(f.picture) && !(q.leading is .Relay) {
+        q.leading = if s.stage is .Waiting && f.picture is .Cra { .Suppress } else { .Normal }
+    }
     if s.stage is .Waiting {
         if !random_access(f.picture) {
             if s.recovering { q.skipped += 1 }
