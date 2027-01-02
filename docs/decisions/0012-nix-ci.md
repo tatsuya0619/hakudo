@@ -2,6 +2,8 @@
 
 **Accepted on 2027-01-01 JST.** The initial target was a Mac with Apple Silicon. [ADR 0013](0013-linux-playback.md) adds Ubuntu and verifies video playback in all 3 environments.
 
+The [Blood 0.0.30 upgrade](../benchmarks/blood-0-0-30.md) replaces the original 0.0.26 pin. See the [current build instructions](../development.md#tools-and-test-environments).
+
 ## Context
 
 We use Blood to build the server, Go and Python to generate load and summarize results, and FFmpeg to verify the video. Maintaining separate installation steps for each developer's Mac and CI can lead to different tool versions and tests. Porting the benchmark code to another language would require us to verify comparability with historical measurements again.

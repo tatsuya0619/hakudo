@@ -112,7 +112,7 @@ We verified startup, forwarding, shutdown, and removal with 1 executable, plus d
 
 On Linux, check playback with both the [default build](development.md#verify-playback-without-a-display) and the [static build](development.md#build-a-static-linux-executable). Before distributing a static build, check [notices for musl and other included components](../THIRD-PARTY-NOTICES.md#distributing-executables) and the rebuild procedure for updates. The standalone deployment and short comparison below target Apple Silicon Macs.
 
-Extract the selected commit into a fresh working directory. Run the commands from the repository root. Among the [required tools](development.md#tools-and-test-environments), the build needs Command Line Tools and [Blood 0.0.26](development.md#install-blood-manually). Video checks use FFmpeg with `libx264` and FFplay. The short comparison also uses Go and MediaMTX.
+Extract the selected commit into a fresh working directory. Run the commands from the repository root. Among the [required tools](development.md#tools-and-test-environments), the build needs Command Line Tools and [Blood 0.0.30](development.md#install-blood-manually). Video checks use FFmpeg with `libx264` and FFplay. The short comparison also uses Go and MediaMTX.
 
 Check `python3 --version` for **Python 3.10 or later**. If `/usr/bin/python3` on your Mac is 3.9, replace `python3` with the path to a supported interpreter. The combined test uses the same interpreter for child scripts. Starting Hakudo requires no Python installation.
 
@@ -221,7 +221,7 @@ Track verification on another Mac separately from verification by someone outsid
 | `hakudo` | The only executable. Check that it can start and relay on its own. |
 | `README.txt` | Offline instructions for supported environments, limitations, startup, FFmpeg and FFplay checks, shutdown, and removal. |
 | `LICENSE`, `THIRD-PARTY-NOTICES.md` | Hakudo's MIT license and notices for third-party works in the distribution. |
-| `notices/blood-0.0.26/` | For builds with this version of Blood, the original `LICENSE`, `THIRD-PARTY-NOTICES.md`, and `UNICODE-LICENSE.txt`. |
+| `notices/blood-0.0.30/` | For builds with this version of Blood, the original `LICENSE`, `THIRD-PARTY-NOTICES.md`, and `UNICODE-LICENSE.txt`. |
 
 Exclude the Blood toolchain, FFmpeg, FFplay, MediaMTX, Go, and Python. Record SHA-256 hashes for both the executable and the ZIP. Publish the ZIP checksum outside the archive.
 

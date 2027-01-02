@@ -1,6 +1,6 @@
 # Pinning Blood 0.0.26 and defining distribution requirements
 
-[Phase 1](../phases/01-research.md) · [Distribution goals](../vision.md)
+[Phase 1](../phases/01-research.md) · [Distribution goals](../vision.md) · [Current toolchain](../development.md#tools-and-test-environments) · [Updated notices](#blood-0030-notices)
 
 In [ADR 0005](../decisions/0005-dependencies.md), we decided that plaintext relay on the Mac mini running macOS arm64 must require only Hakudo and standard OS facilities. Distributing one executable started as a stretch goal. [ADR 0010](../decisions/0010-oss-distribution.md) adopted it as the Mac distribution policy. Include documents such as license notices separately. For checks on the server itself, see [Phase 5 deployment and playback](../release.md#run-the-relay-locally).
 
@@ -158,3 +158,9 @@ On 2026-12-31 JST, we compared files at the root of the Blood 0.0.26 macOS arm64
 The [server](../../server/package.blood) enables FFI for `std.os.Libc`. The [lock file](../../server/package.lock) has an empty `deps` list. [RTSP handling](../../server/rtsp.blood) also uses `std.text`. Running `nm -Uj server/hakudo` on the [release build after the rename](../release.md#checks-after-the-hakudo-rename) showed only 2 definitions, `__mh_execute_header` and `_main`. Even together with dynamic linkage information, these symbols cannot identify which individual standard library source or data files the executable includes.
 
 For distribution, match the compiler and standard library versions. Trace included code and data through the build artifacts and source. Determine which notices apply under the [MIT terms](https://opensource.org/license/mit), the [Unicode terms](https://unicode.org/license.txt), and the conditions for each file. The third-party notices may include entries that apply only to the compiler. We expect to exclude development and test tools from the package. Review their terms again if we bundle them. Hakudo uses the [MIT license](../../LICENSE). The [proposed release procedure](../release.md#decisions-before-distribution) leaves the final binary notices, signing, and distribution decisions open.
+
+## Blood 0.0.30 notices
+
+On 2027-01-02 JST we compared the [macOS arm64 archive](https://github.com/anomalyco/blood/releases/tag/v0.0.30) with [the release commit](https://github.com/anomalyco/blood/commit/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309). All three notice files matched byte for byte. The archive also matched the [manual download hash](../development.md#install-blood-manually). Its compiler and standard library matched the copies in the Nix shell.
+
+[LICENSE](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/LICENSE) and [UNICODE-LICENSE.txt](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/UNICODE-LICENSE.txt) retain the 0.0.26 hashes above. [THIRD-PARTY-NOTICES.md](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/THIRD-PARTY-NOTICES.md) now covers Unicode normalization tables and additional Wayland protocols. Its SHA-256 is `0be1dcd249c70068ec305d9ce9412d53a1934e66acb0cf0da09eec11f6a68f50`. Before distributing a build, check which components it includes and use the notices from that toolchain.
